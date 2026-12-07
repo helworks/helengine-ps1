@@ -28,9 +28,9 @@ void TestPacketBudget() {
     assert(Limits::PacketBudgetBytes == 32768);
     assert(Limits::GouraudTriangles == 64);
     assert(Limits::UiTriangles == 256);
-    assert(Limits::TexturedTriangles == 640);
-    assert(Limits::TexturedQuads == 320);
-    assert(Limits::FixedBytes == 19728);
+    assert(Limits::TexturedTriangles == 896);
+    assert(Limits::TexturedQuads == 448);
+    assert(Limits::FixedBytes == 24848);
     assert(Limits::SceneTriangles == 376);
     assert(Limits::UiTriangles > 128);
     assert(Limits::TexturedQuads >= 291);

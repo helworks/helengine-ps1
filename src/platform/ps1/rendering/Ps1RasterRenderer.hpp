@@ -47,6 +47,8 @@ struct Ps1RenderStats {
     std::uint32_t peakPacketCount = 0;
     std::uint32_t peakHighWaterBytes = 0;
     std::uint32_t capacityLimit = 0;
+    std::uint32_t overflowBytes = 0;
+    std::uint32_t peakOverflowBytes = 0;
     /// <summary>Packed per-vertex colors the GTE produced for the frame's first lit triangle.</summary>
     std::uint32_t litVertexColors[3] = {0, 0, 0};
     /// <summary>True once litVertexColors holds a sample from this frame.</summary>
@@ -63,6 +65,8 @@ struct Ps1RenderStats {
 class Ps1RasterRenderer final {
   public:
     void Initialize();
+    /** Fence/free authored overflow before Core updates, loading, or scene retirement. */
+    bool ReclaimCompletedPackets(psyqo::GPU& gpu);
     /** Advances parity ownership when a nonblocking module fence deliberately queues no DMA chain. */
     void AdvanceUnsubmittedFrame();
     bool QueueClear(psyqo::GPU& gpu);
@@ -80,10 +84,12 @@ class Ps1RasterRenderer final {
     bool BeginAuthoredFrame(psyqo::GPU& gpu);
     /** Separates camera buckets and applies the authored clear policy within one frame. */
     bool BeginAuthoredCamera(bool clearEnabled, psyqo::Color clearColor, float nearPlane, float farPlane);
+    /// <summary>Queues authored geometry; normalScale supplies inverse-scale normalization before NCCT.</summary>
     bool QueueAuthoredMesh(const Ps1GtePose& pose, const std::int16_t* vertices, std::uint32_t vertexCount,
                            const std::uint16_t* indices, std::uint32_t indexCount, psyqo::Color color, bool doubleSided,
                            const std::int16_t* normals = nullptr, const Ps1GteLighting* lighting = nullptr,
-                           const Ps1MeshUv* uvs = nullptr, const Ps1MeshTexture* texture = nullptr);
+                           const Ps1MeshUv* uvs = nullptr, const Ps1MeshTexture* texture = nullptr,
+                           Ps1Vector3 normalScale = {1.0f, 1.0f, 1.0f});
     bool QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, psyqo::Color color, bool semiTransparent,
                                  std::uint16_t bucket);
     bool QueueAuthoredUiSprite(const Ps1UiVertex (&vertices)[4], std::uint16_t vramX, std::uint16_t vramY,
@@ -101,7 +107,8 @@ class Ps1RasterRenderer final {
     static constexpr std::uint32_t FullTurn = 2048;
 
     void ResetStats(std::uint16_t phaseX, std::uint16_t phaseY);
-    Ps1FrameContext* BeginContext(psyqo::GPU& gpu, std::uint32_t capacity = Ps1FrameContext::TriangleCapacity);
+    Ps1FrameContext* BeginContext(psyqo::GPU& gpu, std::uint32_t capacity = Ps1FrameContext::TriangleCapacity,
+                                  bool authoredOverflow = false);
     bool QueueCubeAtTrz(psyqo::GPU& gpu, std::uint16_t phaseX, std::uint16_t phaseY, std::int32_t trz);
     bool SubmitContext(psyqo::GPU& gpu, Ps1FrameContext& context,
                        psyqo::Color clearColor = Ps1FrameContext::DefaultClearColor);
@@ -117,6 +124,7 @@ class Ps1RasterRenderer final {
 
     bool m_initialized = false;
     std::uint32_t m_sceneSequence = 0;
+    Ps1PacketOverflowBudget m_overflowBudget;
     Ps1FrameContext m_contexts[2];
     psyqo::Trig<> m_trig;
     Ps1RenderStats m_stats;

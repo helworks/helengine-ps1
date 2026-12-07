@@ -39,6 +39,8 @@ struct Ps1GtePose {
     std::int32_t ProjectionDistance;
     /** Conservative scaled model radius; negative means no trusted mesh bound was provided. */
     float BoundingRadiusUnits = -1.0f;
+    /** Uniform scale applied before CPU clipping when it cannot fit the hardware 4.12 matrix. */
+    float VertexScale = 1.0f;
 };
 
 /// <summary>
@@ -47,7 +49,8 @@ struct Ps1GtePose {
 /// Y down and Z into the screen, so camera space maps through (x, -y, -z), a proper rotation that
 /// preserves triangle winding. One engine unit is 128 GTE units, the projection uses a 60 degree
 /// vertical field of view over the 320x240 frame (H = 120 / tan(30 deg) = 208), and object scale is
-/// folded into the rotation matrix so model vertices stay at unit scale in 16-bit GTE units.
+/// folded into the rotation matrix; large scales retain a uniform factor for CPU clipping before
+/// the resulting camera-space triangles are normalized into 16-bit GTE units.
 /// </summary>
 class Ps1AuthoredProjection {
 public:
@@ -80,9 +83,9 @@ public:
     }
 
     /// <summary>
-    /// Builds the GTE pose for one object seen by one camera. Fails when a rotation entry leaves the
-    /// 4.12 range, when a transform is malformed, or when
-    /// the projection distance is not representable. Nothing is submitted for a rejected pose.
+    /// Builds a pose with bounded 4.12 coefficients. Large scales defer a uniform factor to camera
+    /// clipping. Malformed transforms, unrepresentable translation/projection, and invalid normalized
+    /// coefficients are rejected before submission.
     /// </summary>
     /// <param name="camera">World transform of the camera entity.</param>
     /// <param name="object">World transform of the drawable entity.</param>
@@ -108,6 +111,11 @@ public:
         float objectRotation[3][3];
         RotationMatrix(object.Orientation, objectRotation);
         const float scale[3] = {object.Scale.X, object.Scale.Y, object.Scale.Z};
+        float maxScale = static_cast<float>(fabs(scale[0]));
+        if (fabs(scale[1]) > maxScale) maxScale = static_cast<float>(fabs(scale[1]));
+        if (fabs(scale[2]) > maxScale) maxScale = static_cast<float>(fabs(scale[2]));
+        // Keep every hardware coefficient representable; the CPU clip path restores this factor.
+        pose.VertexScale = maxScale > 32767.0f / FixedOne ? maxScale : 1.0f;
         float combined[3][3];
         for (int row = 0; row < 3; ++row) {
             for (int column = 0; column < 3; ++column) {
@@ -115,7 +123,7 @@ public:
                 for (int inner = 0; inner < 3; ++inner) {
                     sum += view[row][inner] * objectRotation[inner][column];
                 }
-                combined[row][column] = sum * scale[column];
+                combined[row][column] = sum * scale[column] / pose.VertexScale;
             }
         }
         for (int row = 0; row < 3; ++row) {
@@ -145,12 +153,9 @@ public:
             return false;
         }
         pose.ProjectionDistance = static_cast<std::int32_t>(projectionDistance);
-        float maxScale = static_cast<float>(fabs(scale[0]));
-        if (fabs(scale[1]) > maxScale) maxScale = static_cast<float>(fabs(scale[1]));
-        if (fabs(scale[2]) > maxScale) maxScale = static_cast<float>(fabs(scale[2]));
         // Bound the extra displacement from rounding all nine matrix entries to 4.12, plus per-axis GTE truncation.
         pose.BoundingRadiusUnits = boundingRadiusEngineUnits * maxScale * UnitsPerEngineUnit +
-            boundingRadiusEngineUnits * UnitsPerEngineUnit * (1.5f / FixedOne) + 2.0f;
+            boundingRadiusEngineUnits * UnitsPerEngineUnit * pose.VertexScale * (1.5f / FixedOne) + 2.0f;
         if (!__builtin_isfinite(pose.BoundingRadiusUnits)) return false;
         return true;
     }

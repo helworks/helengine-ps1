@@ -133,6 +133,14 @@ Ps1RenderManager3D::Ps1RenderManager3D(psyqo::GPU& gpu, Ps1RasterRenderer& rende
     }
     Ps1RuntimeModel* runtimeModel = new Ps1RuntimeModel();
     if (!runtimeModel->Initialize(modelAsset)) {
+        ramsyscall_printf("PS1_AUTHORED_MODEL_REJECTED id=%s vertices=%d indices16=%d indices32=%d normals=%d uvs=%d max_vertices=%u max_indices=%u\n",
+            modelAsset->get_Id().c_str(),
+            modelAsset->Positions == nullptr ? -1 : static_cast<int>(modelAsset->Positions->Length),
+            modelAsset->Indices16 == nullptr ? -1 : static_cast<int>(modelAsset->Indices16->Length),
+            modelAsset->Indices32 == nullptr ? -1 : static_cast<int>(modelAsset->Indices32->Length),
+            modelAsset->Normals == nullptr ? -1 : static_cast<int>(modelAsset->Normals->Length),
+            modelAsset->TexCoords == nullptr ? -1 : static_cast<int>(modelAsset->TexCoords->Length),
+            static_cast<unsigned>(Ps1RuntimeModel::MaxVertices), static_cast<unsigned>(Ps1RuntimeModel::MaxIndices));
         he_cpp_custom::Fail("PS1 cooked model is not a bounded 16-bit triangle list in GTE range");
     }
     ramsyscall_printf("PS1_AUTHORED_MODEL id=%s vertices=%u indices=%u radius_milli=%d\n", modelAsset->get_Id().c_str(),
@@ -375,7 +383,8 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
                                   texture->ClutX, texture->ClutY, texture->PixelsPerWord()};
     }
     if (!Renderer.QueueAuthoredMesh(pose, model->GteVertices(), model->VertexCount(), model->Indices(), model->IndexCount(), color,
-                                    material->DoubleSided(), normals, lighting, model->TextureCoordinates(), texture == nullptr ? nullptr : &sampling)) {
+                                    material->DoubleSided(), normals, lighting, model->TextureCoordinates(), texture == nullptr ? nullptr : &sampling,
+                                    objectTransform.Scale)) {
         Reject("PS1_RENDER_MESH_REJECTED");
         FrameOpen = false;
     }

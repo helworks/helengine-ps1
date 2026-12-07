@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/ps1/rendering/Ps1PacketBudget.hpp"
+#include "platform/ps1/rendering/Ps1PacketOverflow.hpp"
 #include "psyqo/fragments.hh"
 #include "psyqo/gpu.hh"
 #include "psyqo/ordering-table.hh"
@@ -36,7 +37,9 @@ class Ps1FrameContext final {
     /** Authored scenes submit far fewer triangles than the diagnostic stress modes. */
     static constexpr unsigned GouraudCapacity = Ps1FramePacketLimits::GouraudTriangles;
     static constexpr unsigned UiTriangleCapacity = Ps1FramePacketLimits::UiTriangles;
-    static constexpr unsigned TexturedQuadCapacity = Ps1FramePacketLimits::TexturedQuads;
+    static constexpr unsigned TexturedQuadCapacity = Ps1FramePacketLimits::UiSpriteCapacity;
+    static constexpr unsigned TexturedTriangleCapacity = Ps1FramePacketLimits::TexturedQuads;
+    static_assert(TexturedTriangleCapacity <= TexturedQuadCapacity);
     /** Fixed pass capacity; overflowing it rejects the frame rather than dropping cameras. */
     static constexpr unsigned CameraCapacity = 8;
 
@@ -50,6 +53,8 @@ class Ps1FrameContext final {
     static_assert(sizeof(TexturedTriangleFragment) <= sizeof(TexturedQuadFragment));
     static_assert(sizeof(TexturedSlot) == sizeof(TexturedQuadFragment));
     static_assert(sizeof(GouraudFragment) == Ps1FramePacketLimits::GouraudFragmentBytes);
+    static_assert(Ps1PacketOverflow<TriangleFragment>::ChunkBytes == 2712);
+    static_assert(Ps1PacketOverflow<GouraudFragment>::ChunkBytes == 3736);
     static_assert(sizeof(UiTriangleFragment) == Ps1FramePacketLimits::UiFragmentBytes);
     static_assert(sizeof(ClearFragment) == Ps1FramePacketLimits::ClearFragmentBytes);
     static_assert(TriangleCapacity == 376);
@@ -61,7 +66,11 @@ class Ps1FrameContext final {
     /** Clear color used by the diagnostic scenes; authored scenes pass the camera's clear color. */
     static constexpr psyqo::Color DefaultClearColor{{.r = 16, .g = 20, .b = 32}};
 
-    bool Begin(std::uint32_t sceneSequence, std::uint32_t triangleCapacity = TriangleCapacity);
+    bool Begin(std::uint32_t sceneSequence, std::uint32_t triangleCapacity = TriangleCapacity,
+               Ps1PacketOverflowBudget* overflow = nullptr);
+    /** Called at native frame entry, after the preceding flip dispatched this chain. */
+    bool ReclaimCompletedPackets(psyqo::GPU& gpu);
+    std::uint32_t OverflowBytes() const { return m_extraTriangles.Bytes() + m_extraGouraud.Bytes(); }
     /** Starts the next camera segment, keeping prior packets alive until the GPU fence. */
     bool BeginCamera(bool clearEnabled, psyqo::Color clearColor);
     TriangleFragment* TryReserveTriangle();
@@ -96,7 +105,8 @@ class Ps1FrameContext final {
         return m_packetGuardBefore == PacketGuardValue && m_packetGuardAfter == PacketGuardValue &&
                m_gouraudGuardAfter == PacketGuardValue && m_uiGuardBefore == PacketGuardValue &&
                m_uiGuardAfter == PacketGuardValue && m_texturedGuardBefore == PacketGuardValue &&
-               m_texturedGuardAfter == PacketGuardValue;
+               m_texturedGuardAfter == PacketGuardValue &&
+               m_extraTriangles.GuardsIntact() && m_extraGouraud.GuardsIntact();
     }
     bool IsBuilding() const { return m_state == State::Building; }
 
@@ -109,6 +119,9 @@ class Ps1FrameContext final {
 
     static constexpr std::uint32_t PacketGuardValue = 0x50534744;
 
+    Ps1PacketOverflowBudget* m_overflowBudget = nullptr;
+    Ps1PacketOverflow<TriangleFragment> m_extraTriangles;
+    Ps1PacketOverflow<GouraudFragment> m_extraGouraud;
     State m_state = State::Available;
     std::uint32_t m_buildSequence = 0;
     std::uint32_t m_lastSubmissionSequence = 0;

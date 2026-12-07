@@ -122,6 +122,7 @@ private:
         std::int16_t MaxY = 0;
     };
     static constexpr std::uint8_t TextCacheCapacity = 8;
+    // Keep the combined CPU queue at 704 entries; sprite and shape caps are independent.
     static constexpr std::uint16_t PendingUiCapacity = Ps1FramePacketLimits::UiTriangles +
                                                         Ps1FramePacketLimits::TexturedTriangles / 2u;
 

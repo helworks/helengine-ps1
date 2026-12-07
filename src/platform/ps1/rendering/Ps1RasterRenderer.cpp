@@ -43,6 +43,12 @@ std::int32_t ReadDepth(std::uint32_t raw) { return static_cast<std::int32_t>(sta
 
 }  // namespace
 
+bool Ps1RasterRenderer::ReclaimCompletedPackets(psyqo::GPU& gpu) {
+    for (auto& context : m_contexts)
+        if (!context.ReclaimCompletedPackets(gpu)) return false;
+    return m_overflowBudget.Bytes() == 0u;
+}
+
 void Ps1RasterRenderer::Initialize() {
     m_initialized = true;
     m_sceneSequence = 0;
@@ -52,17 +58,19 @@ void Ps1RasterRenderer::Initialize() {
 void Ps1RasterRenderer::ResetStats(std::uint16_t phaseX, std::uint16_t phaseY) {
     const std::uint32_t peakPacketCount = m_stats.peakPacketCount;
     const std::uint32_t peakHighWaterBytes = m_stats.peakHighWaterBytes;
+    const std::uint32_t peakOverflowBytes = m_stats.peakOverflowBytes;
     m_stats = {};
     m_stats.phaseX = static_cast<std::uint16_t>(phaseX & (FullTurn - 1u));
     m_stats.phaseY = static_cast<std::uint16_t>(phaseY & (FullTurn - 1u));
     m_stats.sceneSequence = ++m_sceneSequence;
     m_stats.peakPacketCount = peakPacketCount;
     m_stats.peakHighWaterBytes = peakHighWaterBytes;
+    m_stats.peakOverflowBytes = peakOverflowBytes;
 }
 
-Ps1FrameContext* Ps1RasterRenderer::BeginContext(psyqo::GPU& gpu, std::uint32_t capacity) {
+Ps1FrameContext* Ps1RasterRenderer::BeginContext(psyqo::GPU& gpu, std::uint32_t capacity, bool authoredOverflow) {
     Ps1FrameContext& context = m_contexts[gpu.getParity() & 1u];
-    if (!context.Begin(m_stats.sceneSequence, capacity)) {
+    if (!context.Begin(m_stats.sceneSequence, capacity, authoredOverflow ? &m_overflowBudget : nullptr)) {
         if (!context.GuardsIntact()) {
             ++m_stats.guardFailures;
             m_stats.guardsIntact = false;
@@ -79,6 +87,8 @@ Ps1FrameContext* Ps1RasterRenderer::BeginContext(psyqo::GPU& gpu, std::uint32_t 
 bool Ps1RasterRenderer::SubmitContext(psyqo::GPU& gpu, Ps1FrameContext& context, psyqo::Color clearColor) {
     m_stats.packetCount = context.UsedPackets();
     m_stats.highWaterBytes = context.HighWaterBytes();
+    m_stats.overflowBytes = context.OverflowBytes();
+    if (m_stats.overflowBytes > m_stats.peakOverflowBytes) m_stats.peakOverflowBytes = m_stats.overflowBytes;
     if (m_stats.packetCount > m_stats.peakPacketCount) m_stats.peakPacketCount = m_stats.packetCount;
     if (m_stats.highWaterBytes > m_stats.peakHighWaterBytes) m_stats.peakHighWaterBytes = m_stats.highWaterBytes;
     m_stats.capacityLimit = context.Capacity();
@@ -376,7 +386,7 @@ bool Ps1RasterRenderer::BeginAuthoredFrame(psyqo::GPU& gpu) {
         m_stats.failure = Ps1RenderFailure::NotInitialized;
         return false;
     }
-    m_authoredContext = BeginContext(gpu);
+    m_authoredContext = BeginContext(gpu, Ps1FrameContext::TriangleCapacity, true);
     return m_authoredContext != nullptr;
 }
 
@@ -446,7 +456,7 @@ void Ps1RasterRenderer::WriteAuthoredLighting(const Ps1GteLighting& lighting, ps
 bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int16_t* vertices, std::uint32_t vertexCount,
                                           const std::uint16_t* indices, std::uint32_t indexCount, psyqo::Color color,
                                           bool doubleSided, const std::int16_t* normals, const Ps1GteLighting* lighting,
-                                          const Ps1MeshUv* uvs, const Ps1MeshTexture* texture) {
+                                          const Ps1MeshUv* uvs, const Ps1MeshTexture* texture, Ps1Vector3 normalScale) {
     Ps1FrameContext* context = m_authoredContext;
     if (context == nullptr) {
         ++m_stats.ownershipFailures;
@@ -599,9 +609,13 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
         else if (!Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
         if (clipped.Count < 3) continue;
         if (lit) {
-            WriteVertex0({normals[ids[0]*3], normals[ids[0]*3+1], normals[ids[0]*3+2]});
-            WriteVertex1({normals[ids[1]*3], normals[ids[1]*3+1], normals[ids[1]*3+2]});
-            WriteVertex2({normals[ids[2]*3], normals[ids[2]*3+1], normals[ids[2]*3+2]});
+            std::int16_t scaledNormals[3][3];
+            for (unsigned i = 0; i < 3; ++i) {
+                if (!Ps1AuthoredLighting::TryScaleNormal(&normals[ids[i]*3], normalScale, scaledNormals[i])) return reject();
+            }
+            WriteVertex0({scaledNormals[0][0], scaledNormals[0][1], scaledNormals[0][2]});
+            WriteVertex1({scaledNormals[1][0], scaledNormals[1][1], scaledNormals[1][2]});
+            WriteVertex2({scaledNormals[2][0], scaledNormals[2][1], scaledNormals[2][2]});
             psyqo::GTE::Kernels::ncct();
             std::uint32_t rgb[3]{};
             psyqo::GTE::read<psyqo::GTE::Register::RGB0>(&rgb[0]);
@@ -614,7 +628,7 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             m_stats.litSampled = true;
             if (!objectSafe && !Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
         }
-        bool safe = true;
+        bool safe = pose.VertexScale == 1.0f;
         if (!objectSafe) for (const auto& v : input) {
             safe = safe && Ps1CameraClip::Inside(v, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance)) &&
                 v.Z > pose.ProjectionDistance / 2 + 1 && v.Z <= 32760 &&

@@ -1,4 +1,7 @@
 #include "platform/ps1/profiling/Ps1CpuProfileSink.hpp"
+#if defined(PS1_BENCHMARK_TRACE)
+#include "platform/ps1/profiling/Ps1BenchmarkRecorder.hpp"
+#endif
 
 // Numeric guest-memory counters let a host profiler inspect native work without
 // BIOS logging stalls or screen capture. They are linked only in CPU-profile builds.
@@ -17,16 +20,28 @@ volatile std::uint32_t helengine_ps1_profile_native_calls[128]{};
 namespace helengine::ps1 {
 
 std::uint64_t Ps1CpuProfileSink::ReadMicroseconds() {
-    return he_cpp_custom::MonotonicMicroseconds();
+    const std::uint64_t end = he_cpp_custom::MonotonicMicroseconds();
+#if defined(PS1_BENCHMARK_TRACE)
+    // The Core call site immediately records end-start; never sample another end here.
+    ActivePs1Benchmark().Read(end);
+#endif
+    return end;
 }
 
 void Ps1CpuProfileSink::RecordStage(::RuntimeCpuProfileStage stage, std::uint64_t elapsedMicroseconds) {
+#if defined(PS1_BENCHMARK_TRACE)
+    ActivePs1Benchmark().RecordCore(static_cast<std::uint32_t>(stage), elapsedMicroseconds);
+#endif
     RecordNativeStage(static_cast<std::uint32_t>(stage), elapsedMicroseconds);
 }
 
 void Ps1CpuProfileSink::RecordUpdateable(::IUpdateable* item, std::int32_t index, std::uint32_t typeHash,
                                          std::uint32_t ownerSceneEntityId,
                                          std::uint64_t elapsedMicroseconds) {
+#if defined(PS1_BENCHMARK_TRACE)
+    ActivePs1Benchmark().RecordComponent(index, ResolveRegisteredTypeHash(item, typeHash),
+                                       ownerSceneEntityId, elapsedMicroseconds);
+#endif
     Window.AddComponent(reinterpret_cast<std::uintptr_t>(item), static_cast<std::uint32_t>(index),
                         ResolveRegisteredTypeHash(item, typeHash), ownerSceneEntityId, elapsedMicroseconds);
 }
@@ -64,6 +79,9 @@ void Ps1CpuProfileSink::RegisterType(::IUpdateable* item, std::uint32_t typeHash
 }
 
 void Ps1CpuProfileSink::ClockFault() {
+#if defined(PS1_BENCHMARK_TRACE)
+    ActivePs1Benchmark().ClockFault();
+#endif
     Window.ClockFault();
 }
 
@@ -98,6 +116,10 @@ void Ps1CpuProfileSink::EndFrame(std::uint64_t sequence, std::uint32_t vblank) {
 }
 
 void Ps1CpuProfileSink::RecordNativeStage(std::uint32_t stageId, std::uint64_t elapsedMicroseconds) {
+#if defined(PS1_BENCHMARK_TRACE)
+    // Native durations remain aggregates; their original endpoints were not preserved.
+    ActivePs1Benchmark().RecordNative(stageId, elapsedMicroseconds);
+#endif
     if (stageId < 128u) {
         helengine_ps1_profile_native_us[stageId] = helengine_ps1_profile_native_us[stageId] + elapsedMicroseconds;
         helengine_ps1_profile_native_calls[stageId] = helengine_ps1_profile_native_calls[stageId] + 1u;

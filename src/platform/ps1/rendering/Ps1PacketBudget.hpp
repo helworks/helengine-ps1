@@ -5,11 +5,14 @@
 namespace helengine::ps1 {
 
 struct Ps1FramePacketLimits final {
-    static constexpr std::uint32_t PacketBudgetBytes = 32768;
+    static constexpr std::uint32_t PacketBudgetBytes = 35u * 1024u;
     static constexpr std::uint32_t GouraudTriangles = 64;
     // The current authored menu uses more than 320 quads with its text-effect passes.
-    // Keep bounded navigation headroom and the 3D budget within the 32 KiB arena.
+    // Keep bounded navigation headroom while preserving the established 3D limits.
     static constexpr std::uint32_t UiTriangles = 256;
+    // Menu sweep: 480 glyph quads plus five observed sprite quads.
+    // Reserve bounded headroom for the existing safe sprite subdivision.
+    static constexpr std::uint32_t UiSpriteCapacity = 512;
     static constexpr std::uint32_t TexturedTriangles = 896;
     static constexpr std::uint32_t TexturedQuads = TexturedTriangles / 2u;
     static constexpr std::uint32_t ClearFragmentBytes = 16;
@@ -19,7 +22,7 @@ struct Ps1FramePacketLimits final {
     static constexpr std::uint32_t TexturedFragmentBytes = 40;
     static constexpr std::uint32_t FixedBytes = ClearFragmentBytes + GouraudTriangles * GouraudFragmentBytes +
                                                 UiTriangles * UiFragmentBytes +
-                                                TexturedQuads * TexturedFragmentBytes;
+                                                UiSpriteCapacity * TexturedFragmentBytes;
     // Preserve the established 3D capacity instead of growing it with the UI budget.
     static constexpr std::uint32_t SceneTriangles = 376;
     static_assert(FixedBytes + SceneTriangles * TriangleFragmentBytes <= PacketBudgetBytes);

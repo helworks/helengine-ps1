@@ -39,11 +39,11 @@ public:
     /// <summary>Largest vertex distance from the model origin in engine units, before object scale.</summary>
     float BoundingRadius() const { return BoundingRadiusValue; }
 
-    /// <summary>Largest vertex count the authored milestone accepts for one model.</summary>
-    static constexpr std::uint32_t MaxVertices = 256;
+    /// <summary>Bounded vertex count for built-in authored meshes, including the 325-vertex sphere.</summary>
+    static constexpr std::uint32_t MaxVertices = 512;
 
-    /// <summary>Largest index count the authored milestone accepts for one model.</summary>
-    static constexpr std::uint32_t MaxIndices = 768;
+    /// <summary>Bounded 16-bit triangle-list size; storage is allocated from the actual index count.</summary>
+    static constexpr std::uint32_t MaxIndices = 3072;
 
 private:
     std::int16_t* VerticesValue = nullptr;

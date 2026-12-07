@@ -28,6 +28,8 @@ public:
         UiSpriteGeometry = 110u,
     };
 
+    // Detailed benchmark capture keeps this real read as the next immediate Record* end.
+    // RecordNativeStage stays an aggregate and never reconstructs endpoints.
     std::uint64_t ReadMicroseconds() override;
     void RecordStage(::RuntimeCpuProfileStage stage, std::uint64_t elapsedMicroseconds) override;
     void RecordUpdateable(::IUpdateable* item, std::int32_t index, std::uint32_t typeHash,

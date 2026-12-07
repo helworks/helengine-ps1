@@ -14,6 +14,7 @@ public:
     static constexpr unsigned Capacity = 12;
     /** Conservative enclosing box: wholly visible objects bypass all CPU vertex transforms and clipping. */
     static bool WhollyGteSafe(const Ps1GtePose& pose, float nearDepth, float farDepth) {
+        if (pose.VertexScale != 1.0f) return false;
         const float radius = pose.BoundingRadiusUnits;
         if (!(radius >= 0) || !__builtin_isfinite(radius)) return false;
         const float x = static_cast<float>(fabs(pose.Translation[0]));
@@ -30,14 +31,21 @@ public:
             __builtin_isfinite(v.G) && __builtin_isfinite(v.B);
     }
 
-    /** Mirrors the GTE 4.12 transform without perspective division, using a wide accumulator before any narrowing. */
+    /** Applies the bounded matrix and any deferred authored scale before clipping or perspective division. */
     static Ps1ClipVertex Transform(const Ps1GtePose& pose, const std::int16_t* p) {
         Ps1ClipVertex v{};
         float* components[3] = {&v.X, &v.Y, &v.Z};
         for (unsigned row = 0; row < 3; ++row) {
-            std::int64_t sum = static_cast<std::int64_t>(pose.Translation[row]) * 4096;
-            for (unsigned column = 0; column < 3; ++column) sum += static_cast<std::int64_t>(pose.Rotation[row][column]) * p[column];
-            *components[row] = static_cast<float>(sum >> 12);
+            std::int64_t rotation = 0;
+            for (unsigned column = 0; column < 3; ++column) rotation += static_cast<std::int64_t>(pose.Rotation[row][column]) * p[column];
+            if (pose.VertexScale == 1.0f) {
+                const std::int64_t sum = static_cast<std::int64_t>(pose.Translation[row]) * 4096 + rotation;
+                *components[row] = static_cast<float>(sum >> 12);
+            } else {
+                // Restore large authored scale before frustum clipping and per-band GTE normalization.
+                *components[row] = static_cast<float>(pose.Translation[row]) +
+                    static_cast<float>(rotation) * (pose.VertexScale / 4096.0f);
+            }
         }
         return v;
     }

@@ -57,6 +57,22 @@ def module_arena_layout(resident_bss_end, slots):
     return {"arenaEnd": address, "linkerScript": script}
 
 
+def module_arena_layout(resident_bss_end, slots):
+    """Reserve aligned physical slots only when the resident actually loads overlays."""
+    if not slots:
+        return {"arenaEnd": resident_bss_end,
+                "linkerScript": "/* No overlay modules: retain the SDK's unpadded resident heap boundary. */\n"}
+    address = (resident_bss_end + 2047) & ~2047
+    script = "SECTIONS { .ps1_module_arenas " + hex(address) + " (NOLOAD) : {\n"
+    for index in sorted(slots):
+        slots[index]["loadAddress"] = address
+        capacity = slots[index]["capacityBytes"]
+        script += "__ps1_module_slot_" + str(index) + " = .; . += " + str(capacity) + ";\n"
+        address += capacity
+    script += "} } INSERT AFTER .sbss;\n__heap_base = ADDR(.ps1_module_arenas) + SIZEOF(.ps1_module_arenas);\n__heap_start = __heap_base;\n"
+    return {"arenaEnd": address, "linkerScript": script}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=pathlib.Path)

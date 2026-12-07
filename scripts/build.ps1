@@ -28,6 +28,44 @@ param(
     [string] $SceneModulePlan
 )
 
+function Read-Ps1BenchmarkConfig {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    # Explicit opt-in build identity. These defines are already fingerprinted by the wrapper.
+    $config = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json
+    $names = @('mode','scene','scene_guid','capture_id','warmup_app_frames','requested_app_frames','iteration')
+    foreach ($property in $config.PSObject.Properties) {
+        if ($property.Name -cnotin $names) { throw "Unknown PS1 benchmark field: $($property.Name)" }
+    }
+    foreach ($name in $names) {
+        if ($name -cnotin @($config.PSObject.Properties.Name)) { throw "Missing PS1 benchmark field: $name" }
+    }
+    if ($config.mode -cnotin @('baseline','trace')) { throw 'Invalid PS1 benchmark mode' }
+    foreach ($name in @('scene','scene_guid','capture_id')) {
+        if ($config.$name -isnot [string] -or $config.$name -cnotmatch '^[A-Za-z0-9_.-]{1,80}$') { throw "Invalid PS1 benchmark token: $name" }
+    }
+    foreach ($name in @('warmup_app_frames','requested_app_frames','iteration')) {
+        if (($config.$name -isnot [int] -and $config.$name -isnot [long]) -or $config.$name -lt 0 -or $config.$name -gt [uint32]::MaxValue) { throw "Invalid PS1 benchmark integer: $name" }
+    }
+    $limit = if ($config.mode -ceq 'trace') { 3 } else { 30 }
+    if ($config.requested_app_frames -lt 1 -or $config.requested_app_frames -gt $limit) { throw 'Invalid PS1 benchmark frame count' }
+    $defines = @('PS1_BENCHMARK_' + $config.mode.ToUpperInvariant() + '=1')
+    foreach ($pair in @(@('PS1_BENCH_SCENE','scene'),@('PS1_BENCH_SCENE_GUID','scene_guid'),@('PS1_BENCH_CAPTURE_ID','capture_id'))) {
+        $defines += $pair[0] + '=\"' + $config.($pair[1]) + '\"'
+    }
+    $defines += 'PS1_BENCH_WARMUP=' + $config.warmup_app_frames
+    $defines += 'PS1_BENCH_FRAMES=' + $config.requested_app_frames
+    $defines += 'PS1_BENCH_ITERATION=' + $config.iteration
+    return [PSCustomObject]@{CpuProfile=($config.mode -ceq 'trace');SdkDefine=$defines}
+}
+if (-not [string]::IsNullOrWhiteSpace($env:HELENGINE_PS1_BENCHMARK_CONFIG)) {
+    if (-not $Authored -or $Configuration -cne 'Release') { throw 'PS1 benchmark requires authored Release' }
+    if (@($SdkDefine | Where-Object { $_ -cmatch '^PS1_BENCH' }).Count -ne 0) { throw 'Conflicting PS1 benchmark defines' }
+    $benchmarkConfig = Read-Ps1BenchmarkConfig $env:HELENGINE_PS1_BENCHMARK_CONFIG
+    if ($CpuProfile -and -not $benchmarkConfig.CpuProfile) { throw 'Baseline cannot enable the CPU profiler' }
+    $CpuProfile = [bool]$benchmarkConfig.CpuProfile
+    $SdkDefine += $benchmarkConfig.SdkDefine
+}
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $sceneModules = -not [string]::IsNullOrWhiteSpace($SceneModulePlan)

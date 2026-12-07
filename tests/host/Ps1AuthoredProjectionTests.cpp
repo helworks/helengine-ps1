@@ -135,8 +135,8 @@ int main() {
     const float reversedArea = (cx - ax) * (by - ay) - (bx - ax) * (cy - ay);
     if (reversedArea != -signedArea) return 61;
 
-    // Fixed-point overflow: a scale that pushes 4.12 rotation entries past the representable range is rejected.
-    if (Ps1AuthoredProjection::TryBuildPose(authoredCamera, Transform({0, 0, 0}, identity, {9.0f, 9.0f, 9.0f}), cubeRadius * 9.0f, Ps1AuthoredProjection::TestFieldOfViewRadians, pose)) return 70;
+    // Large scales use bounded coefficients and defer their uniform factor to camera clipping.
+    if (!Ps1AuthoredProjection::TryBuildPose(authoredCamera, Transform({0, 0, 0}, identity, {9.0f, 9.0f, 9.0f}), cubeRadius * 9.0f, Ps1AuthoredProjection::TestFieldOfViewRadians, pose)) return 70;
     // Visibility is handled by camera planes and triangle clipping; valid transforms do not fail outside the old OT interval.
     if (!Ps1AuthoredProjection::TryBuildPose(Transform({0, 0, 1.2f}, identity, one), Transform({0, 0, 0}, identity, one), cubeRadius, Ps1AuthoredProjection::TestFieldOfViewRadians, pose)) return 71;
     if (!Ps1AuthoredProjection::TryBuildPose(Transform({0, 0, 12.0f}, identity, one), Transform({0, 0, 0}, identity, one), cubeRadius, Ps1AuthoredProjection::TestFieldOfViewRadians, pose)) return 72;

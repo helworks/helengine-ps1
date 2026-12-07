@@ -45,7 +45,8 @@ int main() {
     assert(!Ps1AuthoredProjection::TryDepthVisibility(camera, outside, 1, 0.1f, 96, visible));
     assert(!Ps1AuthoredProjection::TryBuildPose(camera, outside, 1, 1, pose));
     outside = object; outside.Scale.X = 9;
-    assert(!Ps1AuthoredProjection::TryBuildPose(camera, outside, 1, 1, pose));
+    assert(Ps1AuthoredProjection::TryBuildPose(camera, outside, 1, 1, pose));
+    assert(!Ps1CameraClip::WhollyGteSafe(pose, nearDepth, farDepth));
 
     // Near-plane intersection creates a quad, interpolating texture and lit colour along the original edge.
     const Ps1ClipVertex triangle[3] = {{-1,0,5,0,0,0,0,0},{1,0,15,1,0,200,100,50},{0,1,15,0,1,100,200,0}};

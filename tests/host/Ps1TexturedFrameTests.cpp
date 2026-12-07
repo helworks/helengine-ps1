@@ -26,8 +26,10 @@ int main() {
     auto* triangle = frame.TryReserveTexturedTriangle(); assert(triangle); assert(frame.Insert(*triangle, 0));
     assert(frame.Submit(gpu)); assert(frame.Begin(11));
     quad = frame.TryReserveTexturedQuad(); assert(quad); assert(!frame.ReuseTexturedQuad(*quad, &source, 1));
-    for (unsigned i = 1; i < Ps1FrameContext::TexturedQuadCapacity; ++i) assert(frame.TryReserveTexturedTriangle());
-    assert(!frame.TryReserveTexturedTriangle() && !frame.TryReserveTexturedQuad());
+    for (unsigned i = 1; i < Ps1FrameContext::TexturedTriangleCapacity; ++i) assert(frame.TryReserveTexturedTriangle());
+    assert(!frame.TryReserveTexturedTriangle());
+    for (unsigned i = Ps1FrameContext::TexturedTriangleCapacity; i < Ps1FrameContext::TexturedQuadCapacity; ++i) assert(frame.TryReserveTexturedQuad());
+    assert(!frame.TryReserveTexturedQuad());
     assert(frame.GuardsIntact()); frame.Cancel();
     std::puts("PS1_TEXTURED_FRAME_PASS mixed_camera=6 parity=6 typed_cache=3 capacity=1");
 }

@@ -4,6 +4,10 @@
 #include "CoreInitializationOptions.hpp"
 #include "Entity.hpp"
 #include "GeneratedRuntimeModuleRegistration.hpp"
+#if __has_include("HelPhysicsProcessWorldIds3D.hpp")
+#include "HelPhysicsProcessWorldIds3D.hpp"
+#define HELENGINE_PS1_HAS_PHYSICS_PROCESS_WORLD_IDS 1
+#endif
 #include "ICamera.hpp"
 #include "IDrawable3D.hpp"
 #include "ObjectManager.hpp"
@@ -23,6 +27,10 @@
 #include "platform/ps1/Ps1SceneStartup.hpp"
 #include "platform/ps1/Ps1FrameDiagnostics.hpp"
 #include "runtime/runtime_startup_manifest.hpp"
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+#include "LoadedSceneRecord.hpp"
+#include "platform/ps1/profiling/Ps1BenchmarkRecorder.hpp"
+#endif
 #if defined(PS1_CPU_PROFILE)
 #include "platform/ps1/profiling/Ps1CpuProfileSink.hpp"
 #include "platform/ps1/profiling/Ps1NumericPolicySelfTest.hpp"
@@ -55,6 +63,27 @@ int Milli(float value) {
 /// <summary>Longest update step accepted after a pause so one stalled frame cannot spin the scene.</summary>
 constexpr double kMaxDeltaSeconds = 0.1;
 
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+bool BenchmarkSceneReady(::Core* core) {
+    auto* manager = core->get_SceneManager();
+    if (manager == nullptr || manager->get_IsSceneTransitionActive()
+        || manager->get_HasPendingSceneOperations()) return false;
+    auto* scenes = manager->get_LoadedScenes();
+    if (scenes == nullptr || scenes->get_Count() != 1) return false;
+    auto* scene = scenes->get_Item(0);
+    if (scene == nullptr || !Ps1BenchmarkTokenEqual(scene->get_SceneId().c_str(), PS1_BENCH_SCENE_GUID)) return false;
+    auto* objects = core->get_ObjectManager();
+    if (objects == nullptr) return false;
+    auto* cameras = objects->get_Cameras();
+    auto* drawables = objects->get_Drawables3D();
+    return cameras != nullptr && cameras->get_Count() > 0
+        && drawables != nullptr && drawables->get_Count() > 0;
+}
+bool EmitBenchmarkLine(void*, const char* line) {
+    ramsyscall_printf("%s\n", line);
+    return true;
+}
+#endif
 }  // namespace
 
 Ps1AuthoredScene::~Ps1AuthoredScene() {
@@ -121,6 +150,8 @@ void Ps1AuthoredScene::InitializeCore() {
     m_options->set_RenderList3DInitialCapacity(16);
     m_options->set_CommitPendingSceneOperationsDuringDraw(false);
     m_options->set_DefaultUpdateDeltaSeconds(1.0 / 60.0);
+    m_options->set_PhysicsFixedStepSeconds(1.0 / 12.0);
+    m_options->set_PhysicsMaxStepsPerUpdate(1);
     m_options->set_SceneLoadingBudgetMilliseconds(he_get_runtime_scene_loading_budget_milliseconds());
 #if defined(PS1_CPU_PROFILE)
     m_cpuProfileSink = new Ps1CpuProfileSink();
@@ -143,6 +174,10 @@ void Ps1AuthoredScene::InitializeCore() {
     if (m_core->get_ObjectManager() == nullptr || m_core->get_SceneManager() == nullptr) {
         he_cpp_custom::Fail("Core initialization did not create required managers");
     }
+#if defined(HELENGINE_PS1_HAS_PHYSICS_PROCESS_WORLD_IDS)
+    // Keep only process world IDs resident through the native-kernel import closure.
+    ::HelPhysicsProcessWorldIds3D::PrepareProcessState();
+#endif
     ::RegisterGeneratedRuntimeModules(m_core);
     ramsyscall_printf("PS1_RUNTIME_MODULES_REGISTERED\n");
     ramsyscall_printf("PS1_CORE_READY core=%p\n", m_core);
@@ -195,7 +230,22 @@ void Ps1AuthoredScene::ReportSceneState(const char* marker) {
 }
 
 void Ps1AuthoredScene::frame() {
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    auto& benchmark = ActivePs1Benchmark();
+    // The SDK accessor latches only in flip(). Confirm the previous service, including the
+    // final/only sample, before any new measured clock read. Never derive a duration from VI.
+    benchmark.ConfirmGuard(gpu().getFrameCount(), gpu().getRefreshRate());
+    if (benchmark.IsDone() && !benchmark.WasExported()) benchmark.Emit(EmitBenchmarkLine, nullptr);
+#endif
     const std::uint64_t frameStartUs = he_cpp_custom::MonotonicMicroseconds();
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    // No legacy/benchmark emission occurs in a measured window. Start includes packet reclamation.
+    benchmark.Begin(static_cast<std::uint64_t>(m_frameSequence) + 1u, BenchmarkSceneReady(m_core),
+                    frameStartUs, gpu().getFrameCount());
+#endif
+    // Previous flip dispatched the chain. Retire its DMA storage before Core can
+    // update/load/retire scenes, so packet overflow never occupies their heap.
+    psyqo::Kernel::assert(m_renderer.ReclaimCompletedPackets(gpu()), "PS1_PACKET_RECLAIM_FAILED");
     const std::uint64_t betweenFrameUs = m_frameSequence != 0 ? frameStartUs - m_lastFrameEndUs : 0u;
     m_betweenFramesTotalUs += betweenFrameUs;
     // Each frame() should follow exactly one VBlank; count every extra VBlank as a missed frame.
@@ -206,7 +256,7 @@ void Ps1AuthoredScene::frame() {
         if (delta > m_worstVblankDelta) m_worstVblankDelta = delta;
     }
     m_lastVblankFrame = vblankFrame;
-#if defined(PS1_CPU_PROFILE)
+#if defined(PS1_CPU_PROFILE) && !defined(PS1_BENCHMARK_TRACE)
     const bool hadPendingReport = m_cpuProfileSink->HasPendingReport();
     m_cpuProfileSink->EmitPendingReport();
     const bool profileCapture = m_frameSequence >= 600u && !hadPendingReport;
@@ -225,10 +275,19 @@ void Ps1AuthoredScene::frame() {
     auto* diagnosticCameras = m_core->get_ObjectManager()->get_Cameras();
     helengine_ps1_frame_diagnostics.CameraCount = diagnosticCameras == nullptr ? 0u : diagnosticCameras->get_Count();
     MarkFrameStage(Ps1FrameStage::UpdateBefore);
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkUpdateStart = he_cpp_custom::MonotonicMicroseconds();
+#endif
     m_core->Update(deltaSeconds);
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkUpdateEnd = he_cpp_custom::MonotonicMicroseconds();
+#endif
     MarkFrameStage(Ps1FrameStage::UpdateAfter);
     const std::uint64_t updateEndUs = he_cpp_custom::MonotonicMicroseconds();
     MarkFrameStage(Ps1FrameStage::BoundaryBefore);
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkBoundaryStart = he_cpp_custom::MonotonicMicroseconds();
+#endif
 #if defined(PS1_SCENE_MODULES)
     // flip() dispatches the previous frame after frame() returns. Poll here, before queuing
     // another chain; a busy GPU delays scene mutation but not Update or presentation.
@@ -246,6 +305,9 @@ void Ps1AuthoredScene::frame() {
     const bool boundaryDeferred = false;
     m_core->CompleteFrameBoundary();
 #endif
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkBoundaryEnd = he_cpp_custom::MonotonicMicroseconds();
+#endif
     MarkFrameStage(Ps1FrameStage::BoundaryAfter);
     const std::uint64_t boundaryEndUs = he_cpp_custom::MonotonicMicroseconds();
     auto* cameras = m_core->get_ObjectManager()->get_Cameras();
@@ -259,6 +321,9 @@ void Ps1AuthoredScene::frame() {
     // Keep both parity contexts' submission sequence advancing even while the old camera
     // has been unloaded. Skipping a submission would return to a queued context one renderer
     // sequence too early after the SDK flips the display parity.
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkDrawStart = he_cpp_custom::MonotonicMicroseconds();
+#endif
     if (boundaryDeferred) {
         // Do not restart DMA on this flip: the previous chain drains and the following
         // frame can retire a module. Updates and the display flip remain live throughout.
@@ -270,9 +335,12 @@ void Ps1AuthoredScene::frame() {
     } else {
         m_core->Draw();
     }
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    const std::uint64_t benchmarkDrawEnd = he_cpp_custom::MonotonicMicroseconds();
+#endif
     MarkFrameStage(Ps1FrameStage::DrawAfter);
     m_lastFrameEndUs = he_cpp_custom::MonotonicMicroseconds();
-#if defined(PS1_CPU_PROFILE)
+#if defined(PS1_CPU_PROFILE) && !defined(PS1_BENCHMARK_TRACE)
     if (profileCapture) {
         m_cpuProfileSink->RecordHostTimings(updateEndUs - frameStartUs, boundaryEndUs - updateEndUs,
                                            m_lastFrameEndUs - boundaryEndUs, betweenFrameUs);
@@ -304,6 +372,8 @@ void Ps1AuthoredScene::frame() {
     ++m_frameSequence;
     helengine_ps1_frame_diagnostics.CompletedFrames = m_frameSequence;
     MarkFrameStage(Ps1FrameStage::FrameCompleted);
+#if !defined(PS1_BENCHMARK_BASELINE) && !defined(PS1_BENCHMARK_TRACE)
+    // Legacy TTY diagnostics cannot perturb any new measured window.
     if (m_frameSequence == 1800) m_steadyStartVblank = vblankFrame;
     if (m_frameSequence == 2400) {
         ramsyscall_printf("PS1_AUTHORED_STEADY_CADENCE frames=600 vblanks=%u\n",
@@ -342,6 +412,11 @@ void Ps1AuthoredScene::frame() {
             static_cast<unsigned>(stats.backfaceRejected), static_cast<unsigned>(stats.degenerate), static_cast<unsigned>(stats.invalid),
             static_cast<unsigned>(stats.projectionFlags), static_cast<unsigned>(stats.packetCount),
             static_cast<unsigned>(stats.highWaterBytes), stats.guardsIntact ? 1u : 0u, static_cast<unsigned>(stats.failure));
+        ramsyscall_printf("PS1_PACKET_OVERFLOW bytes=%u peak=%u limit=%u base_flat=%u base_gouraud=%u\n",
+                          static_cast<unsigned>(stats.overflowBytes), static_cast<unsigned>(stats.peakOverflowBytes),
+                          static_cast<unsigned>(Ps1PacketOverflowBudget::LimitBytes),
+                          static_cast<unsigned>(Ps1FrameContext::TriangleCapacity),
+                          static_cast<unsigned>(Ps1FrameContext::GouraudCapacity));
         const Ps1ScreenRect& viewport = m_render2D->LastViewport();
         ramsyscall_printf("PS1_AUTHORED_UI sprites=%u shapes=%u texts=%u glyph_quads=%u shape_triangles_requested=%u skipped_text=%u submitted_sprites=%u submitted_triangles=%u viewport=%d,%d,%d,%d ui_y=%d,%d sprite_y=%d,%d shape_y=%d,%d text_y=%d,%d failure=%s\n",
                           static_cast<unsigned>(m_render2D->LastVisitedSprites()),
@@ -389,10 +464,21 @@ void Ps1AuthoredScene::frame() {
                           static_cast<unsigned>(stats.litVertexColors[0]), static_cast<unsigned>(stats.litVertexColors[1]),
                           static_cast<unsigned>(stats.litVertexColors[2]));
     }
+#endif
     if (!waitingForTransitionCamera && !m_render3D->LastFrameSubmitted()) {
         const char* marker = m_render3D->LastFailureMarker();
         psyqo::Kernel::assert(false, marker == nullptr ? "PS1_RENDER_FRAME_REJECTED" : marker);
     }
+#if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
+    // Read the actual end after normal HUD/counters, before any benchmark serialization.
+    const bool readyAtEnd = BenchmarkSceneReady(m_core) && !boundaryDeferred && !waitingForTransitionCamera;
+    const bool submitted = m_render3D->LastFrameSubmitted();
+    const std::uint64_t benchmarkEnd = he_cpp_custom::MonotonicMicroseconds();
+    benchmark.End(readyAtEnd, submitted, benchmarkEnd, gpu().getFrameCount(),
+                  {benchmarkUpdateStart, benchmarkUpdateEnd, benchmarkBoundaryStart,
+                   benchmarkBoundaryEnd, benchmarkDrawStart, benchmarkDrawEnd});
+    // Export is deferred until next frame entry confirms the flip-latched guard.
+#endif
 }
 
 }  // namespace helengine::ps1

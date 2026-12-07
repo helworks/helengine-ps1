@@ -12,7 +12,19 @@ void Ps1FrameContext::AssertState(bool condition, const char* message) const {
     psyqo::Kernel::assert(condition, message);
 }
 
-bool Ps1FrameContext::Begin(std::uint32_t sceneSequence, std::uint32_t triangleCapacity) {
+bool Ps1FrameContext::ReclaimCompletedPackets(psyqo::GPU& gpu) {
+    if (OverflowBytes() == 0u) return true;
+    if (m_state != State::Queued || !GuardsIntact()) return false;
+    // DMA completion includes the SDK OTC transfers. The GPU has consumed the
+    // packet data; its rasterizer does not retain CPU packet addresses.
+    gpu.waitChainIdle();
+    m_extraTriangles.Release();
+    m_extraGouraud.Release();
+    return true;
+}
+
+bool Ps1FrameContext::Begin(std::uint32_t sceneSequence, std::uint32_t triangleCapacity,
+                            Ps1PacketOverflowBudget* overflow) {
     if (!GuardsIntact()) {
         AssertState(false, "PS1_FRAME_GUARD_CORRUPTED");
         return false;
@@ -26,6 +38,10 @@ bool Ps1FrameContext::Begin(std::uint32_t sceneSequence, std::uint32_t triangleC
         if (distance < 2u) return false;
     }
 
+    // Queued overflow must be fenced and reclaimed at native frame entry,
+    // before Core can allocate a newly requested scene. Never free it here.
+    if (OverflowBytes() != 0u) return false;
+    m_overflowBudget = overflow;
     m_table.clear();
     m_cameraCount = 1;
     m_cameraIndex = 0;
@@ -70,9 +86,11 @@ Ps1FrameContext::TriangleFragment* Ps1FrameContext::TryReserveTriangle() {
         return nullptr;
     }
     std::uint32_t slot = 0;
-    if (!m_budget.TryReserve(slot)) return nullptr;
-    ++m_reservedCount;
-    return &m_triangles[slot];
+    TriangleFragment* fragment = nullptr;
+    if (m_budget.TryReserve(slot)) fragment = &m_triangles[slot];
+    else if (m_overflowBudget != nullptr) fragment = m_extraTriangles.Reserve(*m_overflowBudget);
+    if (fragment != nullptr) ++m_reservedCount;
+    return fragment;
 }
 
 bool Ps1FrameContext::Insert(TriangleFragment& fragment, std::uint16_t bucket) {
@@ -85,12 +103,15 @@ bool Ps1FrameContext::Insert(TriangleFragment& fragment, std::uint16_t bucket) {
     const auto first = reinterpret_cast<std::uintptr_t>(&m_triangles[0]);
     const auto last = reinterpret_cast<std::uintptr_t>(&m_triangles[TriangleCapacity]);
     const auto address = reinterpret_cast<std::uintptr_t>(&fragment);
-    if (address < first || address >= last || ((address - first) % sizeof(TriangleFragment)) != 0) return false;
-    const unsigned index = static_cast<unsigned>((address - first) / sizeof(TriangleFragment));
-    if (index >= m_reservedCount || m_inserted[index] != 0) return false;
+    std::uint8_t* inserted = nullptr;
+    if (address >= first && address < last && (address - first) % sizeof(TriangleFragment) == 0) {
+        const unsigned index = static_cast<unsigned>((address - first) / sizeof(TriangleFragment));
+        if (index < m_reservedCount) inserted = &m_inserted[index];
+    } else inserted = m_extraTriangles.InsertionFlag(fragment);
+    if (inserted == nullptr || *inserted != 0) return false;
 
     CameraTable().insert(fragment, Ps1DepthBucket::ToCombinedSceneBucket(bucket));
-    m_inserted[index] = 1;
+    *inserted = 1;
     ++m_insertedCount;
     return true;
 }
@@ -100,8 +121,11 @@ Ps1FrameContext::GouraudFragment* Ps1FrameContext::TryReserveGouraud() {
         AssertState(false, "PS1_GOURAUD_RESERVE_WRONG_STATE");
         return nullptr;
     }
-    if (m_gouraudReservedCount >= GouraudCapacity) return nullptr;
-    return &m_gouraud[m_gouraudReservedCount++];
+    GouraudFragment* fragment = nullptr;
+    if (m_gouraudReservedCount < GouraudCapacity) fragment = &m_gouraud[m_gouraudReservedCount];
+    else if (m_overflowBudget != nullptr) fragment = m_extraGouraud.Reserve(*m_overflowBudget);
+    if (fragment != nullptr) ++m_gouraudReservedCount;
+    return fragment;
 }
 
 bool Ps1FrameContext::Insert(GouraudFragment& fragment, std::uint16_t bucket) {
@@ -114,12 +138,15 @@ bool Ps1FrameContext::Insert(GouraudFragment& fragment, std::uint16_t bucket) {
     const auto first = reinterpret_cast<std::uintptr_t>(&m_gouraud[0]);
     const auto last = reinterpret_cast<std::uintptr_t>(&m_gouraud[GouraudCapacity]);
     const auto address = reinterpret_cast<std::uintptr_t>(&fragment);
-    if (address < first || address >= last || ((address - first) % sizeof(GouraudFragment)) != 0) return false;
-    const unsigned index = static_cast<unsigned>((address - first) / sizeof(GouraudFragment));
-    if (index >= m_gouraudReservedCount || m_gouraudInserted[index] != 0) return false;
+    std::uint8_t* inserted = nullptr;
+    if (address >= first && address < last && (address - first) % sizeof(GouraudFragment) == 0) {
+        const unsigned index = static_cast<unsigned>((address - first) / sizeof(GouraudFragment));
+        if (index < m_gouraudReservedCount) inserted = &m_gouraudInserted[index];
+    } else inserted = m_extraGouraud.InsertionFlag(fragment);
+    if (inserted == nullptr || *inserted != 0) return false;
 
     CameraTable().insert(fragment, Ps1DepthBucket::ToCombinedSceneBucket(bucket));
-    m_gouraudInserted[index] = 1;
+    *inserted = 1;
     ++m_gouraudInsertedCount;
     return true;
 }
@@ -182,7 +209,7 @@ Ps1FrameContext::TexturedQuadFragment* Ps1FrameContext::TryReserveTexturedQuad()
 }
 
 Ps1FrameContext::TexturedTriangleFragment* Ps1FrameContext::TryReserveTexturedTriangle() {
-    if (m_state != State::Building || m_texturedReservedCount >= TexturedQuadCapacity) return nullptr;
+    if (m_state != State::Building || m_texturedReservedCount >= TexturedTriangleCapacity) return nullptr;
     const unsigned index = m_texturedReservedCount++;
     if (!m_texturedTriangleKind[index]) new (&m_texturedSlots[index].Triangle) TexturedTriangleFragment();
     m_texturedTriangleKind[index] = true;
@@ -296,6 +323,8 @@ void Ps1FrameContext::Cancel() {
         return;
     }
     m_table.clear();
+    m_extraTriangles.Release();
+    m_extraGouraud.Release();
     m_budget.Reset(TriangleCapacity);
     m_budgetCapacity = TriangleCapacity;
     m_reservedCount = 0;

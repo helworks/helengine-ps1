@@ -102,8 +102,8 @@ public:
     /// <summary>
     /// Folds the object's world rotation and the engine-to-GTE axis flip into the light matrix, so
     /// the hardware can consume model normals in their original local space without transforming
-    /// each one. This is the standard GTE arrangement: the light rows absorb the object transform.
-    /// Rejects non-uniform scale, which would need an inverse-transpose the GTE cannot express.
+    /// each one. The light rows absorb rotation; TryScaleNormal applies and normalizes the inverse
+    /// scale before NCCT, including non-uniform and mirrored objects. Singular/non-finite scales fail.
     /// </summary>
     /// <param name="lighting">Camera-space lighting state from TryBuild.</param>
     /// <param name="camera">World transform of the camera entity.</param>
@@ -111,9 +111,7 @@ public:
     /// <param name="objectLightMatrix">Receives the per-object 4.12 light matrix.</param>
     static bool TryBuildObjectLightMatrix(const Ps1GteLighting& lighting, const Ps1AuthoredTransform& camera,
                                           const Ps1AuthoredTransform& object, std::int16_t (&objectLightMatrix)[3][3]) {
-        const float scaleSpread = Ps1AuthoredProjection::Round((object.Scale.X - object.Scale.Y) * 1000.0f) +
-                                  Ps1AuthoredProjection::Round((object.Scale.Y - object.Scale.Z) * 1000.0f);
-        if (scaleSpread != 0.0f) { return false; }
+        if (!IsUsableNormalScale(object.Scale)) { return false; }
 
         float cameraRotation[3][3];
         Ps1AuthoredProjection::RotationMatrixOf(camera.Orientation, cameraRotation);
@@ -145,6 +143,58 @@ public:
                 }
                 if (!TryStoreFixed(sum, objectLightMatrix[light][column])) { return false; }
             }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Applies the inverse object scale to a cooked local normal and renormalizes it before the
+    /// GTE's rotation/light matrix. NCCT does not normalize normals, so a matrix alone cannot
+    /// preserve diffuse intensity under non-uniform scale. Output components stay in -4096..4096.
+    /// </summary>
+    /// <param name="normal">Three cooked signed 4.12 local-normal components.</param>
+    /// <param name="scale">Finite nonzero object scales; signs retain mirrored orientation.</param>
+    /// <param name="result">Receives a normalized inverse-scaled local normal.</param>
+    /// <returns>False for a null/zero normal or singular/non-finite scale.</returns>
+    static bool TryScaleNormal(const std::int16_t* normal, Ps1Vector3 scale, std::int16_t (&result)[3]) {
+        if (normal == nullptr || !IsUsableNormalScale(scale) ||
+            (normal[0] == 0 && normal[1] == 0 && normal[2] == 0)) return false;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (normal[axis] < -4096 || normal[axis] > 4096) return false;
+        }
+        // Preserve the established hardware path exactly for positive uniform scale.
+        if (scale.X > 0 && scale.X == scale.Y && scale.Y == scale.Z) {
+            for (unsigned axis = 0; axis < 3; ++axis) result[axis] = normal[axis];
+            return true;
+        }
+        const float scales[3] = {scale.X, scale.Y, scale.Z};
+        float minimumActiveScale = 0;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (normal[axis] == 0) continue;
+            const float magnitude = scales[axis] < 0 ? -scales[axis] : scales[axis];
+            if (minimumActiveScale == 0 || magnitude < minimumActiveScale) minimumActiveScale = magnitude;
+        }
+        // Multiplying n/s by a common positive factor leaves its normalized direction unchanged.
+        // Choosing the smallest active |s| keeps every ratio bounded by one, even for thin scales
+        // whose reciprocal overflows float or cannot fit a GTE 4.12 matrix.
+        float transformed[3];
+        float maximum = 0;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            transformed[axis] = normal[axis] == 0 ? 0 :
+                static_cast<float>(normal[axis]) * (minimumActiveScale / scales[axis]);
+            const float magnitude = transformed[axis] < 0 ? -transformed[axis] : transformed[axis];
+            if (magnitude > maximum) maximum = magnitude;
+        }
+        if (!(maximum > 0) || !__builtin_isfinite(maximum)) return false;
+        float squared = 0;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            transformed[axis] /= maximum;
+            squared += transformed[axis] * transformed[axis];
+        }
+        const float length = SquareRoot(squared);
+        if (!(length > 0) || !__builtin_isfinite(length)) return false;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (!TryStoreFixed(transformed[axis] / length * FixedOne, result[axis])) return false;
         }
         return true;
     }
@@ -187,6 +237,12 @@ public:
     }
 
 private:
+    /// <summary>Rejects singular/non-finite transforms before inverse-scale normal processing.</summary>
+    static bool IsUsableNormalScale(Ps1Vector3 scale) {
+        return __builtin_isfinite(scale.X) && __builtin_isfinite(scale.Y) && __builtin_isfinite(scale.Z) &&
+               scale.X != 0 && scale.Y != 0 && scale.Z != 0;
+    }
+
     /// <summary>Rotates a world vector into the camera's GTE-axis space, without translation.</summary>
     static Ps1Vector3 ToCameraSpace(const Ps1AuthoredTransform& camera, Ps1Vector3 world) {
         const Ps1Vector3 view = Ps1AuthoredProjection::Rotate(world, Ps1AuthoredProjection::Conjugate(camera.Orientation));

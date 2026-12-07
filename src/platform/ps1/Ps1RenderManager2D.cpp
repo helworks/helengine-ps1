@@ -385,7 +385,7 @@ bool Ps1RenderManager2D::AppendPending(const PendingUiDrawable& drawable) {
         return false;
     }
     if (drawable.IsSprite) {
-        if (PendingSprites >= Ps1FramePacketLimits::TexturedTriangles / 2u) {
+        if (PendingSprites >= Ps1FramePacketLimits::UiSpriteCapacity) {
             Reject("PS1_UI_SPRITE_CAPACITY");
             return false;
         }
@@ -433,7 +433,7 @@ bool Ps1RenderManager2D::AppendCachedText(CachedText& cached) {
         Reject("PS1_UI_QUEUE_CAPACITY");
         return false;
     }
-    if (PendingSprites + cached.Count > Ps1FramePacketLimits::TexturedTriangles / 2u) {
+    if (PendingSprites + cached.Count > Ps1FramePacketLimits::UiSpriteCapacity) {
         Reject("PS1_UI_SPRITE_CAPACITY");
         return false;
     }
@@ -949,7 +949,7 @@ void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
         return;
     }
     if (PendingCount + safeCount > PendingUiCapacity ||
-        PendingSprites + safeCount > Ps1FramePacketLimits::TexturedQuads) {
+        PendingSprites + safeCount > Ps1FramePacketLimits::UiSpriteCapacity) {
         Reject("PS1_UI_SPRITE_CAPACITY");
         return;
     }
