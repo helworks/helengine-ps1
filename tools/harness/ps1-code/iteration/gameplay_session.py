@@ -107,6 +107,8 @@ def serve(products, object_count, quick=False):
                 edits.append(name)
         profile = None
         if runner:
+            if step:
+                runner.unit_delta = tuple((name, name in edits) for name in UNITS)
             profile = runner.build()
         else:
             subprocess.run([sys.executable, '-B', '/work/scripts/build-scene-modules.py', '--configuration', 'Release',
@@ -199,6 +201,17 @@ def source_edits(args, original):
                 yield tuple((args.interactive/name).read_bytes() for name in NAMES)
             except OSError as error:
                 print(str(error), file=sys.stderr)
+
+
+def publish_latest(pending, destination, wait=time.sleep):
+    """A short-lived Windows reader can temporarily deny replacement of latest.json."""
+    for delay in (0.01,0.02,0.04,0.08,0.16):
+        try:
+            pending.replace(destination)
+            return
+        except PermissionError:
+            wait(delay)
+    pending.replace(destination)
 
 
 class PreviewCache:
@@ -333,6 +346,8 @@ def run(args):
                     if not (args.interactive or args.watch) or not accepted:
                         raise
                     print(str(error), file=sys.stderr)
+                    if args.watch:
+                        print(json.dumps(dict(event='rejected', lastVerifiedStep=accepted-1)), flush=True)
                     continue
                 conversion = elapsed(start)
                 payload = {n: base64.b64encode(v).decode() for n,v in units.items()}
@@ -375,7 +390,7 @@ def run(args):
             latest = temp/'latest.pending'
             latest.write_text(json.dumps(dict(step=accepted, cue=f'{accepted:03}/helengine_ps1.cue',
                                                sha256=media['helengine_ps1.bin'], **raw_info)) + '\n', encoding='utf8')
-            latest.replace(destination/'latest.json')
+            publish_latest(latest, destination/'latest.json')
             if replay:
                 print(json.dumps(dict(delivered=accepted, disc=media['helengine_ps1.bin'])), flush=True)
                 report = replay.measure(destination/raw_info['rawCue'], raw_info['rawSha256'])

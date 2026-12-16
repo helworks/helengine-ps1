@@ -3,12 +3,23 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from gameplay_session import NAMES, UNITS, MEDIA, compatible, digest, verify_media, watch, with_gain
-from gameplay_session import PLAYABLE, PreviewCache
+from gameplay_session import PLAYABLE, PreviewCache, publish_latest
 
 
 class SessionTests(unittest.TestCase):
+    def test_publisher_handles_brief_reader_lock_but_reports_persistent_failure(self):
+        pending, wait = Mock(), Mock()
+        pending.replace.side_effect = (PermissionError(), PermissionError(), None)
+        publish_latest(pending, 'latest.json', wait)
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(pending.replace.call_count, 3)
+        pending.replace.side_effect = PermissionError()
+        with self.assertRaises(PermissionError):
+            publish_latest(pending, 'latest.json', wait)
+
     def test_cached_preview_is_immutable_bounded_and_never_claims_a_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

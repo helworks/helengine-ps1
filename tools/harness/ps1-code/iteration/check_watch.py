@@ -1,5 +1,7 @@
 """Drive an isolated PS1 watch session with four real C# saves and no editor process."""
 import argparse
+import threading
+import queue
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -20,7 +22,15 @@ def session(command, folder):
         finally:
             if process.poll() is None:
                 stop.touch()
-                process.communicate(timeout=150)
+                process.wait(timeout=150)
+
+
+def read_responses(stream, replies):
+    try:
+        for line in stream:
+            replies.put(line)
+    finally:
+        replies.put(None)
 
 
 def main():
@@ -28,6 +38,7 @@ def main():
     parser.add_argument('--profile')
     parser.add_argument('--quick', action='store_true')
     parser.add_argument('--raw', action='store_true')
+    parser.add_argument('--recovery', action='store_true', help='Reject an invalid save, then replace sources by rename')
     parser.add_argument('--rerun-firmware', type=Path)
     parser.add_argument('--cycles', type=int, default=1)
     args = parser.parse_args()
@@ -67,8 +78,10 @@ def main():
             args.raw = True
         launched = time.perf_counter()
         with session(command, folder) as process:
+            replies = queue.Queue()
+            threading.Thread(target=read_responses,args=(process.stdout,replies),daemon=True).start()
             def response():
-                line = process.stdout.readline()
+                line = replies.get(timeout=180)
                 check(line, 'watch session ended before responding')
                 print(line.rstrip(), flush=True)
                 return json.loads(line)
@@ -81,13 +94,24 @@ def main():
                 check(first['result'] == 112, 'unexpected F900 baseline')
             check(first.get('reference') == 'A', 'failed first baseline')
             print('readyMs', round((time.perf_counter()-launched)*1000), flush=True)
+            if args.recovery:
+                previous = (root/'latest.json').read_bytes()
+                files[0].write_bytes(component+b'\n#error interrupted_save\n')
+                check(response() == {'event':'rejected','lastVerifiedStep':0}, 'invalid source not rejected')
+                check((root/'latest.json').read_bytes() == previous and not (root/'001').exists(),
+                      'published a rejected save')
             discs = {first['disc']}
             native = [component,state]
             expected = native.copy()
             samples = []
             for i,(target,data) in enumerate(sequence,1):
                 start = time.perf_counter()
-                files[target].write_bytes(data)
+                if args.recovery:
+                    draft = folder/'replacement'
+                    draft.write_bytes(data)
+                    draft.replace(files[target])
+                else:
+                    files[target].write_bytes(data)
                 current = response()
                 duration = round((time.perf_counter()-start)*1000)
                 print('saveToDeliveryMs', duration, flush=True)

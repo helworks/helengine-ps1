@@ -52,6 +52,13 @@ class Dispatch(unittest.TestCase):
         self.assertNotIn('pack-scene-module-disc', self.log.getvalue())
         self.r.modules['pack-scene-module-disc'].main.assert_not_called()
 
+    def test_make_uses_byte_delta_for_inputs_not_a_hardcoded_object_list(self):
+        self.r.unit_delta = (('HarnessState.cpp',False),('HarnessSceneComponent.hpp',True))
+        self.cycle()
+        self.assertEqual(self.r.batch.call_args.args[0][0], [
+            'make','all','-r','--assume-old=/work/generated-core/HarnessState.cpp',
+            '--what-if=/work/generated-core/HarnessSceneComponent.hpp'])
+
     def test_quick_only_changes_flags_for_generated_units_and_resident_link(self):
         self.r.quick = True
         self.r.batch.return_value = ["Makefile:233: update target 'HarnessState.o' due to: HarnessState.cpp"]

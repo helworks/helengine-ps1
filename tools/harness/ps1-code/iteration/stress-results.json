@@ -1,0 +1,115 @@
+{
+  "buildProfile": "retail-dec15",
+  "playable": [
+    "helengine_ps1.bin",
+    "helengine_ps1.cue",
+    "helengine_ps1.json",
+    "helengine_ps1.ps-exe",
+    "scene-modules-receipt.json"
+  ],
+  "uniqueSources": 16,
+  "sharedEdits": 15,
+  "repeatedRerunsCompared": 0,
+  "sessions": [
+    {
+      "quick": true,
+      "allSaves": {
+        "recompiled": {
+          "count": 15,
+          "saveToDeliveryMs": {
+            "median": 1261,
+            "maximum": 1784
+          }
+        },
+        "reuse": {
+          "count": 5,
+          "saveToDeliveryMs": {
+            "median": 72,
+            "maximum": 90
+          }
+        }
+      },
+      "sharedEdits": {
+        "recompiled": {
+          "count": 15,
+          "saveToDeliveryMs": {
+            "median": 1261,
+            "maximum": 1784
+          }
+        },
+        "reuse": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "quick": true,
+      "allSaves": {
+        "recompiled": {
+          "count": 15,
+          "saveToDeliveryMs": {
+            "median": 1459,
+            "maximum": 2253
+          }
+        },
+        "reuse": {
+          "count": 5,
+          "saveToDeliveryMs": {
+            "median": 76,
+            "maximum": 86
+          }
+        }
+      },
+      "sharedEdits": {
+        "recompiled": {
+          "count": 15,
+          "saveToDeliveryMs": {
+            "median": 1459,
+            "maximum": 2253
+          }
+        },
+        "reuse": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "quick": false,
+      "allSaves": {
+        "recompiled": {
+          "count": 20,
+          "saveToDeliveryMs": {
+            "median": 1884.5,
+            "maximum": 2914
+          }
+        },
+        "reuse": {
+          "count": 0
+        }
+      },
+      "sharedEdits": {
+        "recompiled": {
+          "count": 15,
+          "saveToDeliveryMs": {
+            "median": 2201,
+            "maximum": 2914
+          }
+        },
+        "reuse": {
+          "count": 0
+        }
+      }
+    }
+  ],
+  "qualification": false,
+  "rejectedFirstSave": [
+    true,
+    false,
+    false
+  ],
+  "readyMs": [
+    8793,
+    8661,
+    9467
+  ]
+}

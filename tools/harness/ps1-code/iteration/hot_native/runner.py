@@ -37,6 +37,8 @@ def invoke(module, argv):
 class Runner:
     """Preserve make, nm, memory checks and packaging. Avoid five Python startups per edit."""
     quick = False
+    unit_delta = ()
+
     def __init__(self, explicit=True):
         if Path.cwd() != ROOT or not Path('/session.tar').is_file():
             raise RuntimeError('requires the isolated replay container')
@@ -59,9 +61,14 @@ class Runner:
         start = time.perf_counter()
         if name == 'make' and command[0] == 'make':
             # The pinned makefiles own all recipes, including the SDK and .dep inclusion.
-            # Skip only GNU make's built-in implicit rules, never source prerequisites.
+            # For the four in-memory gameplay sources use the exact byte comparisons
+            # made by serve(). Guest clock adjustments can put a source ahead of its .o.
+            # The compiler's .dep files still determine the entire set of dependent objects.
             if self.explicit:
                 command.append('-r')
+            for unit, changed in self.unit_delta:
+                flag = '--what-if=' if changed else '--assume-old='
+                command.append(flag + (ROOT/'generated-core'/unit).as_posix())
             if self.quick:
                 # Target-specific variables leave SDK flags and optimization levels alone.
                 command.append('--trace')

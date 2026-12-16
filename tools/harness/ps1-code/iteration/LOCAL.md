@@ -6,12 +6,16 @@ Use o monitor a partir de `C:\dev\helworks\helengine-ps1`. Peça uma reserva ao 
 $i = 'tools/harness/ps1-code/iteration'
 $b = 'C:\dev\helworks\builds\helengine-ps1'
 $env:TEMP = $env:TMP = $env:TMPDIR = $env:HELWORKS_SWEET_TEMP
-py -3.11 -B "$i/gameplay_session.py" --profile retail-dec15 --watch "$b/gameplay-edit" --quick --disc-only --raw
+& "$i/watch.ps1"
 ```
+
+O atalho abre `$b/gameplay-edit` para leitura com `--quick --disc-only --raw`. Use `-Sources` para indicar outra pasta com os dois fontes e `-Limit` para encerrar após um número de edições válidas. A forma longa equivalente é `py -3.11 -B "$i/gameplay_session.py" --profile retail-dec15 --watch "$b/gameplay-edit" --quick --disc-only --raw`.
 
 Aguarde a entrega da etapa 0 e salve `HarnessSceneComponent.cs` ou `HarnessState.cs`. A sessão lê os dois arquivos a cada edição estável. A pasta informada na primeira linha contém `latest.json`, com o CUE original em `cue` e o CUE MODE2/2352 em `rawCue`. NumPy é opcional e acelera a conversão de muitos setores. Ctrl+C encerra a sessão.
 
 ## Repetir até F900
+
+Neste PC o comando é `& "$i/watch.ps1" -Rerun`. O atalho usa o OpenBIOS já conferido em `$b/ps1-gpu-8000/firmware/scph5501.bin`. A opção `-Frames` permite escolher outro destino.
 
 Com autorização para executar o emulador, acrescente `--rerun-firmware "$openbios"`. A variável deve apontar para o OpenBIOS 12c22eed verificado. O WSL precisa de Python 3 e das dependências do [Mednafen denso](../dense-native/README.md). O executável verificado fica em `$b/ps1-gpu-8000/dense/mednafen` e as bibliotecas em `$b/ps1-gpu-8000/runtime`. Nenhum firmware acompanha o repositório.
 
@@ -36,11 +40,16 @@ As duas sessões de entrega levaram 6,69 e 7,09 s até a primeira imagem de disc
 ```powershell
 py -3.11 -B "$i/check_watch.py" --profile retail-dec15 --raw --cycles 3
 py -3.11 -B "$i/check_watch.py" --profile retail-dec15 --raw --cycles 3 --quick
+py -3.11 -B "$i/check_watch.py" --profile retail-dec15 --quick --raw --recovery --cycles 5
 py -3.11 -B "$i/check_watch.py" --profile retail-dec15 --rerun-firmware "$openbios" --quick --cycles 2
 py -3.11 -B "$i/watch_report.py" "$normal" "$rapida" "$reexecucao"
 ```
 
-Guarde os caminhos de sessão indicados pelos três primeiros comandos nas variáveis usadas no último. A comparação usa os hashes das duas fontes e dos cinco produtos jogáveis, incluindo os recibos. Havendo reexecução repetida, confere RAM, memória combinada, registradores, imagem e texto observado. Os testes verificam a conversão rápida contra o verificador independente de setores.
+Guarde os caminhos de sessão dos comandos de compilação normal, rápida e com emulação nas variáveis usadas no último. A comparação usa os hashes das duas fontes e dos cinco produtos jogáveis, incluindo os recibos. Havendo reexecução repetida, confere RAM, memória combinada, registradores, imagem e texto observado. Os testes verificam a conversão rápida contra o verificador independente de setores.
+
+O teste `--recovery` provoca o erro CS1029 com `#error interrupted_save`, exige a preservação do disco anterior e salva as correções por substituição de arquivo. Nos ciclos seguintes à primeira compilação, a sessão compara os bytes de cada unidade gerada e informa o resultado ao Make com `--what-if` ou `--assume-old`. Isso evita recompilações causadas por datas de arquivo inconsistentes. O Make mantém as regras e dependências da plataforma.
+
+Sob carga, [três sessões de 20 salvamentos](stress-results.json) produziram os mesmos cinco arquivos para cada par de fontes. As 15 edições inéditas na sessão de recuperação levaram 1.261 ms na mediana e 1.784 ms no pior caso. A sessão rápida seguinte registrou 1.459 e 2.253 ms. A sessão normal registrou 2.201 e 2.914 ms. Essas medições incluem a entrega dos dois formatos de disco durante as verificações do MCP. A comparação de ganho 3, 5, 7 e 11 também preservou os dois formatos e recompilou os dois objetos que dependem do cabeçalho a cada ganho inédito.
 
 O modo rápido usa os quatro arquivos gerados e o relatório do [conversor residente](hot_codegen/README.md). O linker omite informações de depuração e seções descartadas no mapa. O ELF e o mapa internos mudam. A comparação com a referência usa os cinco produtos jogáveis. Para gerar os sete produtos de depuração, remova `--quick` e `--disc-only`.
 
