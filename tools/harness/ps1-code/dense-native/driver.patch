@@ -1,0 +1,127 @@
+--- a/src/drivers/emucap.cpp
++++ b/src/drivers/emucap.cpp
+@@ -16,6 +16,7 @@
+ #include <mednafen/hash/sha1.h>  // sha1(EMUCAP_CONTENT 보조 해시 — get_rom_info)
+
+ #include "emucap.h"
++#include "dense.hpp"
+ #include "emucap_front_auth.h"
+ #include "emucap_completed_frame.h"
+ #include "emucap_driver_frames.h"
+@@ -263,6 +264,7 @@
+ // Completed observations own their pixels: the next Emulate call can overwrite
+ // the native buffer before a CPU callback services screenshot.
+ EmucapCompletedFrame g_completed_frame;
++uint64_t dense_capture_frame = 0;
+ bool g_capture_failed = false;
+
+ // 레이어 enable 마스크 섀도: 코어에 getter가 없어(MDFNI_SetLayerEnableMask는 set 전용) 마지막 적용
+@@ -398,7 +400,7 @@
+
+ bool observation_method(const std::string& method) {
+   static const char* const names[] = {
+-      "hello", "status", "get_rom_info", "read_memory", "read_memory_batch", "find_pattern",
++      "hello", "status", "get_rom_info", "read_memory", "read_memory_batch", "psx_dense", "find_pattern",
+       "dump_memory", "get_state", "get_video_state", "resolve_tile", "screenshot", "save_state",
+       "list_breakpoints", "poll_events", "disassemble", "get_trace", "call_stack",
+       "execution_speed"};
+@@ -2126,6 +2128,54 @@
+ }
+
+ // Every range is validated before any read, then all are read at this one frozen stop.
++void handle_psx_dense(long id) {
++  using Json = EmucapControl::Json;
++  if (!native_parked() || g_native_control.CurrentContext() != EmucapControl::NativeControl::Context::Frame) {
++    reply_err(id, "not_frozen", "psx_dense requires a frozen frame boundary");
++    return;
++  }
++  const auto windows = psx_batch_windows();
++  if (windows.size() != 5 || MDFN_IEN_PSX::PSX_EmucapExpansionBytes()) {
++    reply_err(id, "unsupported", "psx_dense requires five CD memory windows");
++    return;
++  }
++  Json image = nullptr;
++  if (g_frame) {
++    if (g_capture_failed || !g_completed_frame.surface() || dense_capture_frame != g_frame) {
++      reply_err(id, "bad_state", "no completed image at this frame");
++      return;
++    }
++    auto rgb = PsxDense::image(*g_completed_frame.surface(), g_completed_frame.rect(),
++                               g_completed_frame.line_widths());
++    image = {{"width", rgb.width}, {"height", rgb.height}, {"rgb", PsxDense::hex(rgb.rgb)}};
++  }
++  PsxDense::Hash memory;
++  uint64 total = 0;
++  Json rows = Json::array();
++  for (const auto& w : windows) {
++    auto* space = find_aspace(w.memory_type);
++    if (!space || !space->size || w.address + w.length > space->size) {
++      reply_err(id, "bad_state", "PSX memory window unavailable");
++      return;
++    }
++    const auto digest = PsxDense::window(memory, w, [&](uint32 addr, uint32 len, uint8* dst) {
++      if (!validate_aspace_range(w.memory_type, addr, len)) throw std::runtime_error("invalid dense range");
++      space->GetAddressSpaceBytes(w.memory_type.c_str(), addr, len, dst);
++    });
++    rows.push_back({{"memory_type", w.memory_type}, {"address", w.address}, {"length", w.length},
++                    {"sha256", PsxDense::hex(digest)}});
++    total += w.length;
++  }
++  const auto epoch = "f" + std::to_string(g_frame) + "#s" + std::to_string(g_boundary_seq);
++  Json boundary = {{"runtime_generation", runtime_generation()}, {"stop_epoch", epoch},
++                   {"memory_mapping_epoch", epoch},
++                   {"clocks", Json::array({{{"domain", "mednafen.frame"}, {"value", g_frame}}})}};
++  Json result = {{"state", "frozen"}, {"frame", g_frame}, {"boundary", boundary},
++                 {"windows", rows}, {"memory_sha256", PsxDense::hex(memory.digest())},
++                 {"memory_bytes", total}, {"image", image}};
++  reply_ok(id, result.dump());
++}
++
+ void handle_read_memory_batch(long id, const std::string& line) {
+   if (!g_frozen) {
+     reply_err(id, "not_frozen", "read_memory_batch requires a frozen stop; call pause first");
+@@ -3552,6 +3602,8 @@
+     if (owned_control) methods += ",\"cancel_operation\"";
+     const std::string batch_windows = has_debugger ? memory_batch_windows_json() : "";
+     if (!batch_windows.empty()) methods += ",\"read_memory_batch\"";
++    if (!batch_windows.empty() && is_psx() && !MDFN_IEN_PSX::PSX_EmucapExpansionBytes()
++        && psx_batch_windows().size() == 5) methods += ",\"psx_dense\"";
+     const char* repeatability_conditions = recording_repeatable_conditions();
+     // memory_types: 이 게임의 debugger address space 이름들(없으면 빈 배열). read/write_memory의
+     // 유효한 memory_type 목록이며, MCP가 status.memory_types로 표면화한다. 정적 추측 아님.
+@@ -3802,6 +3854,8 @@
+     handle_record_window(id, line);
+   } else if (method == "read_memory") {
+     handle_read_memory(id, line);
++  } else if (method == "psx_dense" && CurGame && CurGame->Debugger && is_psx()) {
++    handle_psx_dense(id);
+   } else if (method == "read_memory_batch" && CurGame && CurGame->Debugger) {
+     handle_read_memory_batch(id, line);
+   } else if (method == "execution_speed") {
+@@ -3823,6 +3877,7 @@
+   } else if (method == "save_state") {
+     handle_save_state(id, line);
+   } else if (method == "load_state") {
++    dense_capture_frame = 0;
+     handle_load_state(id, line);
+   } else if (method == "run_frames") {
+     long n = 1;
+@@ -4540,6 +4595,10 @@
+       owned_error(request.id, "restore_unverified", "state restoration is unverified; restart the managed session");
+       return;
+     }
++    if (request.method == "psx_dense" && !request.params.empty()) {
++      owned_error(request.id, "bad_params", "psx_dense takes no parameters");
++      return;
++    }
+     if (owned_dispatch(request)) return;
+     if (request.id > static_cast<uint64_t>(LONG_MAX)) {
+       const EmucapControl::Json response = {
+@@ -5083,6 +5142,7 @@
+     g_completed_frame.capture(*static_cast<const MDFN_Surface*>(surface),
+                               *static_cast<const MDFN_Rect*>(rect),
+                               static_cast<const int32*>(line_widths), field);
++    dense_capture_frame = g_frame + 1;
+     g_capture_failed = false;
+   } catch (const std::exception& error) {
+     if (!g_capture_failed) fprintf(stderr, "emucap: frame capture failed: %s\n", error.what());

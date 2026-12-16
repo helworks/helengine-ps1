@@ -1,0 +1,106 @@
+{
+  "binary": "96bb19d699647e2fc8529463a71cb6b5787a578205318044308a9b14f75f357c",
+  "end": 900,
+  "firmware": "6e47b4ec230ccd742d5f1afbd565a0516e2e13923b68272403a4c4e1d43bde46",
+  "first": {
+    "image": 835,
+    "memory": 496,
+    "registers": 830,
+    "state": 496
+  },
+  "imageFrom": 1,
+  "preflight": "55d9931cc6a77b2c4fd5c78836737d3feb3dc80df97e264064dbba801774ae11",
+  "qualification": false,
+  "receipts": {
+    "A1": {
+      "elapsed_s": 74.7321331560006,
+      "game": {
+        "code": "5d0150ea0aa89582ff366a8d4beb1f428dea63ef3045c5048935c059469bdc77",
+        "completed": 230,
+        "gain": 3,
+        "hud": [
+          "RESULT 112",
+          "REV 1  GAIN 3",
+          "RESULT 112",
+          "REV 1  GAIN 3"
+        ],
+        "hudMatches": true,
+        "result": 112,
+        "tick": 37
+      },
+      "identity": {
+        "cueGraph": "13bf797470b58b41be42485a9a90aaf34507771f6d96586c9310769838ec22e8"
+      },
+      "inputsConfirmed": 900,
+      "rowsSha256": "de9b89dce52d97d4fc7c088a06109f15a645302de06f53f141e376a53e2309cb"
+    },
+    "A2": {
+      "elapsed_s": 49.91506392800056,
+      "game": {
+        "code": "5d0150ea0aa89582ff366a8d4beb1f428dea63ef3045c5048935c059469bdc77",
+        "completed": 230,
+        "gain": 3,
+        "hud": [
+          "RESULT 112",
+          "REV 1  GAIN 3",
+          "RESULT 112",
+          "REV 1  GAIN 3"
+        ],
+        "hudMatches": true,
+        "result": 112,
+        "tick": 37
+      },
+      "identity": {
+        "cueGraph": "13bf797470b58b41be42485a9a90aaf34507771f6d96586c9310769838ec22e8"
+      },
+      "inputsConfirmed": 900,
+      "rowsSha256": "0ed4a01d47df0b06abc9c94fba1ffeffe85523f3763469fcd32e58d3408ccb5d"
+    },
+    "B1": {
+      "elapsed_s": 47.7512167900004,
+      "game": {
+        "code": "611e2bd707d10c3f40b1f8df72542a923479f2d24e889e1a7b9d8813181057a5",
+        "completed": 230,
+        "gain": 5,
+        "hud": [
+          "RESULT 186",
+          "REV 1  GAIN 5",
+          "RESULT 186",
+          "REV 1  GAIN 5"
+        ],
+        "hudMatches": true,
+        "result": 186,
+        "tick": 37
+      },
+      "identity": {
+        "cueGraph": "3fed4ca36d10e3d259039d6f76d3cfed4629c127de17f8147e095728b371304c"
+      },
+      "inputsConfirmed": 900,
+      "rowsSha256": "46b5c5257b490c6aa285f180fe9d7f5ebac2dc83c4b478806e578ef816e23675"
+    },
+    "B2": {
+      "elapsed_s": 44.973496306000015,
+      "game": {
+        "code": "611e2bd707d10c3f40b1f8df72542a923479f2d24e889e1a7b9d8813181057a5",
+        "completed": 230,
+        "gain": 5,
+        "hud": [
+          "RESULT 186",
+          "REV 1  GAIN 5",
+          "RESULT 186",
+          "REV 1  GAIN 5"
+        ],
+        "hudMatches": true,
+        "result": 186,
+        "tick": 37
+      },
+      "identity": {
+        "cueGraph": "3fed4ca36d10e3d259039d6f76d3cfed4629c127de17f8147e095728b371304c"
+      },
+      "inputsConfirmed": 900,
+      "rowsSha256": "7d218522d1c6d2319634a0ea7a47c1636240ab98bf8ace2d3c775d7cc571a103"
+    }
+  },
+  "stateThrough": 900,
+  "transport": "direct-authenticated-local"
+}
