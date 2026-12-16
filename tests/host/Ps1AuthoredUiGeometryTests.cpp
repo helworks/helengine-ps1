@@ -113,6 +113,46 @@ static void TestSpriteProjection() {
     assert(!TryProjectUnrotatedSprite(key, corners));
 }
 
+static void TestVisibleRectangleBounds() {
+    Ps1RectGeometryCache cache;
+    Ps1RectGeometryCache::Mesh scratch;
+    for (int step = -32; step <= 32; ++step) {
+        for (float border : {0.0f, 0.25f, 1.5f, 6.0f, 40.0f}) {
+            Ps1RectGeometryCache::Key key{{-7.5f, -4.25f}, {1.25f, 0.75f}, 43, 16, step * 0.1f, border, {2, 1, 320, 240}};
+            const auto* mesh = cache.Resolve(0, key, scratch);
+            assert(mesh && mesh->Count);
+            for (unsigned i = 0; i < mesh->Count; ++i) {
+                Ps1UiVertex v[4]{};
+                for (auto& point : v) point = {42, 43, 44, 45};
+                CopyPs1FlatPositions(mesh->Triangles[i], v);
+                unsigned j = 0;
+                const auto& t = mesh->Triangles[i];
+                for (const auto& src : {t.a, t.b, t.c}) {
+                    assert(v[j].x == src.x && v[j].y == src.y);
+                    assert(v[j].u == 44 && v[j].v == 45);
+                    ++j;
+                }
+                assert(v[3].x == 42 && v[3].y == 43 && v[3].u == 44 && v[3].v == 45);
+            }
+            for (unsigned mask = 1; mask <= 3; ++mask) {
+                std::int16_t minY = 32767, maxY = -32768;
+                for (unsigned i = 0; i < mesh->Count; ++i) {
+                    if (!(mask & (i < mesh->FillCount ? 1u : 2u))) continue;
+                    const auto& t = mesh->Triangles[i];
+                    for (const auto y : {t.a.y, t.b.y, t.c.y}) {
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+                if (minY > maxY) continue;
+                std::int16_t low, high;
+                mesh->VerticalBounds((mask & 2) != 0, low, high);
+                assert(low == minY && high == maxY);
+            }
+        }
+    }
+}
+
 static void TestRetainedRectangles() {
     Ps1RectGeometryCache cache;
     Ps1RectGeometryCache::Mesh scratch;
@@ -368,6 +408,7 @@ int main() {
     TestScreenRounding();
     TestMultilinePacketUpdates();
     TestRetainedRectangles();
+    TestVisibleRectangleBounds();
     TestSpriteProjection();
     TestMovingTextLayout();
     // The final physical badge ignores the preceding camera's partial viewport and clip.

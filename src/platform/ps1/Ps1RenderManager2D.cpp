@@ -858,7 +858,8 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
                           static_cast<unsigned>(PendingCount));
     }
     const ::byte4 fill = shape->get_FillColor();
-    const ::byte4 border = shape->get_BorderColor();
+    // Reuse the fill when there are no border triangles to color.
+    const ::byte4 border = count == fillCount ? fill : shape->get_BorderColor();
     const std::uint32_t requestedTriangles =
         (fill.W == 0 ? 0u : static_cast<std::uint32_t>(fillCount)) +
         (border.W == 0 ? 0u : static_cast<std::uint32_t>(count - fillCount));
@@ -886,7 +887,6 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
     // Reserve once and write directly into the frame queue. Bounds cover
     // only visible triangles, including the border-only and fill-only cases.
     PendingShapes = static_cast<std::uint16_t>(PendingShapes + requestedTriangles);
-    std::int16_t minY = 32767, maxY = -32768;
     for (std::uint16_t i = 0; i < count; ++i) {
         const bool isFill = i < fillCount;
         const std::uint8_t alpha = isFill ? fill.W : border.W;
@@ -896,17 +896,12 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
         pending.Kind = PendingKind::Shape;
         pending.PacketRevision = 0;
         pending.Texture = nullptr;
-        pending.Vertices[0] = triangles[i].a;
-        pending.Vertices[1] = triangles[i].b;
-        pending.Vertices[2] = triangles[i].c;
+        CopyPs1FlatPositions(triangles[i], pending.Vertices);
         pending.Color = isFill ? fillColor : borderColor;
         pending.SemiTransparent = isFill ? fillSemiTransparent : borderSemiTransparent;
-        for (unsigned j = 0; j < 3; ++j) {
-            const auto y = pending.Vertices[j].y;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-        }
     }
+    std::int16_t minY, maxY;
+    mesh->VerticalBounds(border.W != 0, minY, maxY);
     IncludeBounds(PendingKind::Shape, minY, maxY);
 }
 

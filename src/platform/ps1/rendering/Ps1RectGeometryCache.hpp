@@ -4,6 +4,17 @@
 
 namespace helengine::ps1 {
 
+// Solid GPU packets consume XY only. Keep the UI entry's unused UVs and
+// fourth vertex untouched, including when reusing a textured queue slot.
+inline void CopyPs1FlatPositions(const Ps1UiTriangle& src, Ps1UiVertex (&dst)[4]) {
+    dst[0].x = src.a.x;
+    dst[0].y = src.a.y;
+    dst[1].x = src.b.x;
+    dst[1].y = src.b.y;
+    dst[2].x = src.c.x;
+    dst[2].y = src.c.y;
+}
+
 /// A slot belongs to a draw position, never to the lifetime of a scene object.
 /// All inputs used by TryBuildRectTriangles are compared before reusing geometry.
 class Ps1RectGeometryCache {
@@ -19,6 +30,23 @@ public:
     struct Mesh {
         Ps1UiTriangle Triangles[10];
         std::uint16_t Count, FillCount;
+
+        // TryBuildRectTriangles emits a pair covering four corners first.
+        // A visible ring also includes those inner corners and the four
+        // outer ones, even if its fill is transparent. Empty meshes are skipped.
+        void VerticalBounds(bool drawBorder, std::int16_t& low, std::int16_t& high) const {
+            low = high = Triangles[0].a.y;
+            const auto include = [&](std::int16_t y) {
+                if (y < low) low = y;
+                if (y > high) high = y;
+            };
+            include(Triangles[0].b.y);
+            include(Triangles[0].c.y);
+            include(Triangles[1].c.y);
+            if (drawBorder && Count > 2u) {
+                for (unsigned i = 2; i < Count; i += 2) include(Triangles[i].a.y);
+            }
+        }
     };
 
     static constexpr unsigned Capacity = 18;
