@@ -1,0 +1,329 @@
+{
+  "qualification": false,
+  "profile": "retail-dec15",
+  "frame": 900,
+  "concurrentCapture": true,
+  "order": [
+    "ram",
+    "disk",
+    "ram",
+    "disk"
+  ],
+  "combined": {
+    "disk": {
+      "new": {
+        "count": 12,
+        "saveToDeliveryMs": {
+          "median": 1139.5,
+          "maximum": 1917
+        },
+        "saveToRerunMs": {
+          "median": 3656.5,
+          "maximum": 5180
+        },
+        "launchMs": {
+          "median": 266.28,
+          "maximum": 334.07
+        },
+        "stepMs": {
+          "median": 1489.07,
+          "maximum": 2216.38
+        },
+        "readMs": {
+          "median": 169.66,
+          "maximum": 210.55
+        },
+        "guestMs": {
+          "median": 2144.1,
+          "maximum": 2922.31
+        },
+        "rerunMs": {
+          "median": 2643.93,
+          "maximum": 3262.4
+        }
+      },
+      "reuse": {
+        "count": 4,
+        "saveToDeliveryMs": {
+          "median": 69.5,
+          "maximum": 82
+        },
+        "saveToRerunMs": {
+          "median": 2459.0,
+          "maximum": 3085
+        },
+        "launchMs": {
+          "median": 240.43,
+          "maximum": 317.65
+        },
+        "stepMs": {
+          "median": 1465.72,
+          "maximum": 1673.23
+        },
+        "readMs": {
+          "median": 151.05,
+          "maximum": 180.92
+        },
+        "guestMs": {
+          "median": 2068.49,
+          "maximum": 2393.49
+        },
+        "rerunMs": {
+          "median": 2389.03,
+          "maximum": 3001.97
+        }
+      }
+    },
+    "ram": {
+      "new": {
+        "count": 12,
+        "saveToDeliveryMs": {
+          "median": 966.0,
+          "maximum": 1241
+        },
+        "saveToRerunMs": {
+          "median": 3193.5,
+          "maximum": 3631
+        },
+        "launchMs": {
+          "median": 118.92,
+          "maximum": 171.47
+        },
+        "stepMs": {
+          "median": 1382.78,
+          "maximum": 1696.1
+        },
+        "readMs": {
+          "median": 159.91,
+          "maximum": 204.92
+        },
+        "guestMs": {
+          "median": 1882.76,
+          "maximum": 2190.34
+        },
+        "rerunMs": {
+          "median": 2220.34,
+          "maximum": 2434.0
+        }
+      },
+      "reuse": {
+        "count": 4,
+        "saveToDeliveryMs": {
+          "median": 74.5,
+          "maximum": 83
+        },
+        "saveToRerunMs": {
+          "median": 2304.5,
+          "maximum": 2448
+        },
+        "launchMs": {
+          "median": 125.85,
+          "maximum": 138.78
+        },
+        "stepMs": {
+          "median": 1423.89,
+          "maximum": 1502.36
+        },
+        "readMs": {
+          "median": 163.91,
+          "maximum": 179.03
+        },
+        "guestMs": {
+          "median": 1929.38,
+          "maximum": 2003.7
+        },
+        "rerunMs": {
+          "median": 2225.62,
+          "maximum": 2371.67
+        }
+      }
+    }
+  },
+  "verification": {
+    "buildProfile": "retail-dec15",
+    "playable": [
+      "helengine_ps1.bin",
+      "helengine_ps1.cue",
+      "helengine_ps1.json",
+      "helengine_ps1.ps-exe",
+      "scene-modules-receipt.json"
+    ],
+    "uniqueSources": 7,
+    "sharedEdits": 6,
+    "repeatedRerunsCompared": 29,
+    "sessions": [
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 942.0,
+              "maximum": 1230
+            },
+            "saveToRerunMs": {
+              "median": 3126.5,
+              "maximum": 3523
+            }
+          },
+          "reuse": {
+            "count": 2,
+            "saveToDeliveryMs": {
+              "median": 72.0,
+              "maximum": 73
+            },
+            "saveToRerunMs": {
+              "median": 2233.0,
+              "maximum": 2246
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 942.0,
+              "maximum": 1230
+            },
+            "saveToRerunMs": {
+              "median": 3126.5,
+              "maximum": 3523
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 1350.0,
+              "maximum": 1917
+            },
+            "saveToRerunMs": {
+              "median": 4207.0,
+              "maximum": 5180
+            }
+          },
+          "reuse": {
+            "count": 2,
+            "saveToDeliveryMs": {
+              "median": 74.5,
+              "maximum": 82
+            },
+            "saveToRerunMs": {
+              "median": 2740.5,
+              "maximum": 3085
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 1350.0,
+              "maximum": 1917
+            },
+            "saveToRerunMs": {
+              "median": 4207.0,
+              "maximum": 5180
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 1058.0,
+              "maximum": 1241
+            },
+            "saveToRerunMs": {
+              "median": 3284.0,
+              "maximum": 3631
+            }
+          },
+          "reuse": {
+            "count": 2,
+            "saveToDeliveryMs": {
+              "median": 79.5,
+              "maximum": 83
+            },
+            "saveToRerunMs": {
+              "median": 2405.5,
+              "maximum": 2448
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 1058.0,
+              "maximum": 1241
+            },
+            "saveToRerunMs": {
+              "median": 3284.0,
+              "maximum": 3631
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 981.0,
+              "maximum": 1163
+            },
+            "saveToRerunMs": {
+              "median": 3483.0,
+              "maximum": 3715
+            }
+          },
+          "reuse": {
+            "count": 2,
+            "saveToDeliveryMs": {
+              "median": 69.0,
+              "maximum": 72
+            },
+            "saveToRerunMs": {
+              "median": 2459.0,
+              "maximum": 2518
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 981.0,
+              "maximum": 1163
+            },
+            "saveToRerunMs": {
+              "median": 3483.0,
+              "maximum": 3715
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      }
+    ]
+  }
+}

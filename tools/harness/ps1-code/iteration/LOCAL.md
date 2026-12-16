@@ -17,6 +17,21 @@ Aguarde a entrega da etapa 0 e salve `HarnessSceneComponent.cs` ou `HarnessState
 
 Neste PC o comando é `& "$i/watch.ps1" -Rerun`. O atalho usa o OpenBIOS já conferido em `$b/ps1-gpu-8000/firmware/scph5501.bin`. A opção `-Frames` permite escolher outro destino.
 
+O atalho com reexecução ativa `--ram-preview`. O Mednafen pré-carrega o CD de uma faixa de até 16 MiB e usa um diretório pessoal em RAM de até 64 MiB, montado sob a reserva no namespace privado do WSL. A montagem termina com o processo. O jogo continua com 2 MiB de RAM emulada. Para ambientes sem suporte a `unshare`, use `-Rerun -DiskPreview`.
+
+### Comparação com uma captura MCP em andamento
+
+Em [quatro sessões alternadas](ram-preview-results.json), a abertura do emulador caiu de 266 para 119 ms na mediana das edições inéditas. Cada modo teve 12 recompilações e 4 retornos à fonte original. Os cinco produtos e os resultados em F900 coincidiram para cada par de fontes, com 29 comparações repetidas. A carga variou durante a gravação e afetou também a compilação.
+
+| Do salvamento a F900 | Mediana | Máximo |
+| --- | ---: | ---: |
+| Nova edição, armazenamento em disco | 3.657 ms | 5.180 ms |
+| Nova edição, pré-carga e diretório em RAM | 3.194 ms | 3.631 ms |
+| Desfazer, armazenamento em disco | 2.459 ms | 3.085 ms |
+| Desfazer, pré-carga e diretório em RAM | 2.305 ms | 2.448 ms |
+
+Para reproduzir, alterne o último comando de verificação com reexecução abaixo, acrescentando `--ram-preview` nas sessões 1 e 3. Passe as quatro pastas à comparação de `watch_report.py`.
+
 Com autorização para executar o emulador, acrescente `--rerun-firmware "$openbios"`. A variável deve apontar para o OpenBIOS 12c22eed verificado. O WSL precisa de Python 3 e das dependências do [Mednafen denso](../dense-native/README.md). O executável verificado fica em `$b/ps1-gpu-8000/dense/mednafen` e as bibliotecas em `$b/ps1-gpu-8000/runtime`. Nenhum firmware acompanha o repositório.
 
 A cada entrega, inclusive ao desfazer, o monitor inicia uma partida fria sem áudio ou janela. Ele avança de F0 até F900 com entrada neutra, lê os hashes internos e escreve `rerun.json` ao lado de `iteration.json`. A linha `delivered` indica que o disco está pronto. A linha seguinte informa o resultado da execução. Use `--frames` para escolher outro quadro de 1 a 5000. Um quadro anterior à criação do texto do jogo pode ter resultado nulo. A execução é serial. Salvamentos durante uma execução são consolidados na próxima leitura estável.

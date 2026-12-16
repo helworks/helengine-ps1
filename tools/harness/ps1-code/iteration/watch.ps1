@@ -1,6 +1,7 @@
 param(
     [string]$Sources,
     [switch]$Rerun,
+    [switch]$DiskPreview,
     [ValidateRange(1,5000)][int]$Frames = 900,
     [ValidateRange(0,100000)][int]$Limit = 0
 )
@@ -16,6 +17,7 @@ if ($Limit) { $options += @('--limit', "$Limit") }
 if ($Rerun) {
     $bios = Join-Path $builds 'ps1-gpu-8000\firmware\scph5501.bin'
     $options += @('--rerun-firmware',$bios,'--frames',"$Frames")
+    if (-not $DiskPreview) { $options += '--ram-preview' }
 }
 Push-Location -LiteralPath $project
 try {

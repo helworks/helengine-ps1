@@ -20,9 +20,12 @@ def sha(path):
 
 
 class LocalRerun:
-    def __init__(self, lease, base, firmware, frames):
+    ram_preview = False
+
+    def __init__(self, lease, base, firmware, frames, ram_preview=False):
         self.frames = frames
         self.lease = lease
+        self.ram_preview = ram_preview
         root = base/'ps1-gpu-8000'
         binary = root/'dense/mednafen'
         self.identity = dict(guest=sha(binary), firmware=sha(firmware))
@@ -36,13 +39,26 @@ class LocalRerun:
                     '--firmware', wsl(firmware), '--frames', str(frames)]
         self.observed = {}
 
+    def command(self, cue, home):
+        args = [*self.cmd, '--cue', wsl(cue), '--home', wsl(home)]
+        if not self.ram_preview:
+            return args
+        if (cue.name != 'helengine_ps1.cue' or cue.read_text(encoding='ascii').split() !=
+                ['FILE','"helengine_ps1.bin"','BINARY','TRACK','01','MODE2/2352','INDEX','01','00:00:00']
+                or cue.with_suffix('.bin').stat().st_size > 16 * 1024 * 1024):
+            raise ValueError('RAM preview requires the small single-track gameplay disc')
+        # Private mount vanishes with the guest. Pass paths as argv, never as shell code.
+        return [*args[:4], 'unshare', '--user', '--map-root-user', '--mount', '--propagation','private',
+                'sh','-ec', 'home=$1; shift; mount -t tmpfs -o size=64m,mode=0700,nosuid,nodev tmpfs "$home"; exec "$@"',
+                'sh', wsl(home), *args[4:], '--cache-disc']
+
     def measure(self, cue, expected):
         start = time.perf_counter()
         if sha(cue.with_suffix('.bin')) != expected:
             raise ValueError('raw disc changed before replay')
         # Native Windows cleanup avoids a long series of WSL filesystem round trips.
         with tempfile.TemporaryDirectory(dir=self.lease, prefix='ps1-guest-') as home:
-            result = subprocess.run([*self.cmd, '--cue', wsl(cue), '--home', wsl(home)],
+            result = subprocess.run(self.command(cue,home),
                                     check=True, stdout=subprocess.PIPE, timeout=90)
         data = json.loads(result.stdout)
         if sha(cue.with_suffix('.bin')) != expected:
@@ -50,7 +66,7 @@ class LocalRerun:
         point = self.endpoint(data, self.frames)
         if self.observed.setdefault(expected, point) != point:
             raise ValueError('non-repeatable PS1 endpoint')
-        return dict(**self.identity, **point, qualification=False, rawSha256=expected,
+        return dict(**self.identity, **point, qualification=False, rawSha256=expected, ramPreview=self.ram_preview,
                     launchMs=round(data['launch_s']*1000, 2), stepMs=round(data['step_s']*1000, 2),
                     readMs=round(data['read_s']*1000, 2), guestMs=round(data['elapsed_s']*1000, 2),
                     rerunMs=round((time.perf_counter()-start)*1000, 2))

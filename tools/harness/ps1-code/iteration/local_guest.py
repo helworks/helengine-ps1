@@ -167,6 +167,8 @@ def run(args, home, server, log):
                EMUCAP_PORT=str(server.getsockname()[1]), EMUCAP_LAUNCH_ID=launch,
                EMUCAP_SESSION_TOKEN=token, EMUCAP_START_FROZEN='1', EMUCAP_CONTENT=str(args.cue))
     cmd = [args.binary, '-sound', '0', '-nothrottle', '1', '-video.driver', 'softfb', '-psx.bios_sanity', '0']
+    if args.cache_disc:
+        cmd.extend(['-cd.image_memcache','1'])
     for region in ('na', 'eu', 'jp'):
         cmd.extend(['-psx.bios_' + region, args.firmware])
     cmd.extend(['-force_module', 'psx', args.cue])
@@ -211,6 +213,7 @@ def main():
     for key in ('cue', 'binary', 'firmware', 'runtime'):
         parser.add_argument('--' + key, required=True, type=Path)
     parser.add_argument('--frames', type=int, default=900)
+    parser.add_argument('--cache-disc', action='store_true', help='Preload the small local preview CD in RAM')
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--preflight', type=Path, help='symbol preflight.json for a verified Tick read')
     homes = parser.add_mutually_exclusive_group()
@@ -222,12 +225,12 @@ def main():
     print(json.dumps(execute(**vars(args))))
 
 
-def execute(*, cue, binary, firmware, runtime, frames=900, timeout=60, measure_fn=measure,
+def execute(*, cue, binary, firmware, runtime, frames=900, timeout=60, measure_fn=measure, cache_disc=False,
             preflight=None, defer_cleanup=False, home=None):
     """Run on the WSL main thread with an isolated home and bounded lifetime."""
     if preflight is not None:
         measure_fn = partial(measure_fn, preflight=preflight)
-    args = argparse.Namespace(cue=Path(cue), binary=Path(binary), firmware=Path(firmware),
+    args = argparse.Namespace(cue=Path(cue), binary=Path(binary), firmware=Path(firmware), cache_disc=cache_disc,
                               runtime=Path(runtime), frames=frames, timeout=timeout, measure_fn=measure_fn)
     if args.frames <= 0 or args.timeout <= 0:
         raise ValueError('frames and timeout must be positive')

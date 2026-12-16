@@ -40,8 +40,11 @@ def main():
     parser.add_argument('--raw', action='store_true')
     parser.add_argument('--recovery', action='store_true', help='Reject an invalid save, then replace sources by rename')
     parser.add_argument('--rerun-firmware', type=Path)
+    parser.add_argument('--ram-preview', action='store_true')
     parser.add_argument('--cycles', type=int, default=1)
     args = parser.parse_args()
+    if args.ram_preview and not args.rerun_firmware:
+        parser.error('--ram-preview requires --rerun-firmware')
     check(Path.cwd().name == 'helengine-ps1', 'run inside the PS1 checkout')
     base = Path.cwd().parent/'builds/helengine-ps1'
     sources = base/'code-iteration/game/assets/codebase/Harness'
@@ -75,6 +78,8 @@ def main():
             command.append('--raw')
         if args.rerun_firmware:
             command.extend(['--rerun-firmware', args.rerun_firmware])
+            if args.ram_preview:
+                command.append('--ram-preview')
             args.raw = True
         launched = time.perf_counter()
         with session(command, folder) as process:

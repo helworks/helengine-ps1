@@ -272,7 +272,7 @@ def run(args):
     replay = None
     if args.rerun_firmware:
         from local_rerun import LocalRerun
-        replay = LocalRerun(lease, base, args.rerun_firmware, args.frames)
+        replay = LocalRerun(lease, base, args.rerun_firmware, args.frames, ram_preview=args.ram_preview)
     destination = base/('gameplay-' + uuid.uuid4().hex[:12])
     destination.mkdir()
     print(json.dumps(dict(session=str(destination))), flush=True)
@@ -425,7 +425,10 @@ if __name__ == '__main__':
     parser.add_argument('--raw', action='store_true', help='Also deliver a Mednafen-ready MODE2/2352 disc')
     parser.add_argument('--rerun-firmware', type=Path, help='Opt in to a muted WSL cold run using OpenBIOS 12c22eed')
     parser.add_argument('--frames', type=int, default=900)
+    parser.add_argument('--ram-preview', action='store_true', help='Preload small CDs and use a private tmpfs guest home')
     args = parser.parse_args()
+    if args.ram_preview and not args.rerun_firmware:
+        parser.error('--ram-preview requires --rerun-firmware')
     if args.rerun_firmware:
         args.raw = True
         if not 1 <= args.frames <= 5000:
