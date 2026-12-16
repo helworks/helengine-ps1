@@ -1,6 +1,7 @@
 #include "platform/ps1/Ps1RenderManager2D.hpp"
 #include "Batch2DGeometry.hpp"
 #include "SpriteQuad2D.hpp"
+#include "platform/ps1/rendering/Ps1TextLineCache.hpp"
 
 #include "Asset.hpp"
 #include "AssetSerializer.hpp"
@@ -16,6 +17,11 @@
 #include "IDrawable2D.hpp"
 #include "IContentStreamSource.hpp"
 #include "IRenderQueue2D.hpp"
+#include "RenderList2D.hpp"
+#include "TextComponent.hpp"
+#include "SpriteComponent.hpp"
+#include "RoundedRectComponent.hpp"
+#include <typeinfo>
 #include "IRoundedRectDrawable2D.hpp"
 #include "ISpriteDrawable2D.hpp"
 #include "ITextDrawable2D.hpp"
@@ -238,6 +244,18 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
     }
     const std::int32_t version = queue->get_Version();
     UseValidatedQueue = queue == ValidatedQueue && version == ValidatedQueueVersion;
+    auto* list = dynamic_cast<::RenderList2D*>(queue);
+    if (!UseValidatedQueue) {
+        ValidatedQueue = nullptr;
+        CheckOrderAfterVisit = list == nullptr;
+    }
+    const auto visit = [&]() {
+        if (list != nullptr) {
+            if (!list->VisitPrepared(this, version)) Reject("PS1_UI_QUEUE_CHANGED_DURING_DRAW");
+        } else {
+            queue->VisitOrdered(this);
+        }
+    };
     QueueOpen = true;
 #if defined(PS1_CPU_PROFILE)
     const std::uint64_t visitStartUs = CpuProfile == nullptr ? 0u : CpuProfile->ReadMicroseconds();
@@ -247,10 +265,10 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
         // Load them before sprites consume VRAM shelves; this prepass runs only when the queue's
         // membership changes, and the actual draw pass below keeps the original visit order.
         PreloadingTextTextures = true;
-        queue->VisitOrdered(this);
+        visit();
         PreloadingTextTextures = false;
     }
-    queue->VisitOrdered(this);
+    if (FailureMarker == nullptr) visit();
     HasLoggedFirstUiGeometry = true;
 #if defined(PS1_CPU_PROFILE)
     if (CpuProfile != nullptr) {
@@ -268,7 +286,9 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
         CpuProfile->RecordNativeStage(Ps1CpuProfileSink::UiShapeDraw, UiShapeDrawUs);
     }
 #endif
-    if (queue->get_Version() != version) {
+    // Built-in draw calls only submit geometry. A custom Draw may change
+    // depth or hierarchy without touching membership, so refresh its order.
+    if (CheckOrderAfterVisit && queue->get_Version() != version) {
         Reject("PS1_UI_QUEUE_CHANGED_DURING_DRAW");
     } else if (FailureMarker == nullptr && !UseValidatedQueue) {
         // RenderList2D advances its version whenever membership changes. A stable list contains
@@ -334,7 +354,6 @@ bool Ps1RenderManager2D::AppendDebugBuildIndicator() {
             const ::float4 source = commands->GetGlyphQuadSourceRect(payload);
             PendingUiDrawable pending{};
             pending.Kind = PendingKind::Text;
-            pending.IsSprite = true;
             pending.Texture = texture;
             TryColor(commands->GetGlyphQuadColor(payload), true, pending.Color);
             if (!diagnosticDecided) {
@@ -384,7 +403,7 @@ bool Ps1RenderManager2D::AppendPending(const PendingUiDrawable& drawable) {
         Reject("PS1_UI_QUEUE_CAPACITY");
         return false;
     }
-    if (drawable.IsSprite) {
+    if (drawable.IsTextured()) {
         if (PendingSprites >= Ps1FramePacketLimits::UiSpriteCapacity) {
             Reject("PS1_UI_SPRITE_CAPACITY");
             return false;
@@ -469,7 +488,7 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
     for (std::uint16_t i = PendingCount; i > 0; --i) {
         const PendingUiDrawable& pending = *PendingOrder[i - 1u];
 #if defined(PS1_CPU_PROFILE)
-        const bool packetIsSprite = pending.IsSprite && pending.Texture != nullptr;
+        const bool packetIsSprite = pending.IsTextured() && pending.Texture != nullptr;
         if (CpuProfile != nullptr && (!runActive || runIsSprite != packetIsSprite)) {
             closeRun();
             runStartUs = CpuProfile->ReadMicroseconds();
@@ -478,7 +497,7 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
         }
 #endif
         bool queued = false;
-        if (pending.IsSprite && pending.Texture != nullptr) {
+        if (pending.IsTextured() && pending.Texture != nullptr) {
             const Ps1RuntimeTexture& texture = *pending.Texture;
             queued = Renderer.QueueAuthoredUiSprite(pending.Vertices, texture.VramX, texture.VramY, texture.ClutX,
                                                      texture.ClutY, texture.PixelsPerWord(),
@@ -517,8 +536,13 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
 }
 
 void Ps1RenderManager2D::Visit(::IDrawable2D* drawable) {
-    if (drawable == nullptr || !QueueOpen || drawable->get_Parent() == nullptr ||
-        !drawable->get_Parent()->get_IsHierarchyEnabled()) return;
+    if (drawable == nullptr || !QueueOpen) return;
+    if (PreloadingTextTextures) {
+        const auto& type = typeid(*drawable);
+        if (type != typeid(::SpriteComponent) && type != typeid(::RoundedRectComponent) &&
+            type != typeid(::TextComponent)) CheckOrderAfterVisit = true;
+    }
+    if (drawable->get_Parent() == nullptr || !drawable->get_Parent()->get_IsHierarchyEnabled()) return;
     if (PreloadingTextTextures) {
         auto* text = dynamic_cast<::ITextDrawable2D*>(drawable);
         if (text != nullptr) {
@@ -779,6 +803,7 @@ void Ps1RenderManager2D::ReleaseTexture(::RuntimeTexture* texture) {
     diagnostics.Releases=diagnostics.Releases+1;
     publishVram(VramAllocator);
     GlyphCache.Invalidate();
+    MovingOwner = nullptr;
     for (CachedText& cached : TextCache) if (cached.Texture == texture) cached.Drawable = nullptr;
     texture->Dispose();
     delete texture;
@@ -799,15 +824,17 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
         return;
     }
     const ::int2 size = shape->get_Size();
-    Ps1UiTriangle triangles[10]{};
-    std::uint16_t count = 0;
-    std::uint16_t fillCount = 0;
-    if (!TryBuildRectTriangles(position, {static_cast<float>(size.X), static_cast<float>(size.Y)}, scale,
-                               static_cast<float>(rotation + shape->get_Rotation()), shape->get_BorderThickness().ToSingle(), ActiveViewport,
-                               triangles, 10, count, fillCount)) {
+    const Ps1RectGeometryCache::Key key{position, scale, size.X, size.Y,
+        static_cast<float>(rotation + shape->get_Rotation()), shape->get_BorderThickness().ToSingle(), ActiveViewport};
+    Ps1RectGeometryCache::Mesh scratch;
+    const auto* mesh = RectCache.Resolve(VisitedShapes - 1u, key, scratch);
+    if (mesh == nullptr) {
         Reject("PS1_UI_SHAPE_GEOMETRY_REJECTED");
         return;
     }
+    const auto* triangles = mesh->Triangles;
+    const std::uint16_t count = mesh->Count;
+    const std::uint16_t fillCount = mesh->FillCount;
     if (count == 0) return;
     if (!HasLoggedFirstUiGeometry) {
         std::int16_t minimumY = 32767;
@@ -941,7 +968,6 @@ void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
     pending.Color = modulation;
     pending.Bucket = bucket;
     TryMapAlphaToBlend(tint.W, pending.SemiTransparent);
-    pending.IsSprite = true;
     Ps1UiVertex safeQuads[16][4]{};
     std::uint16_t safeCount = 0;
     if (!TrySplitGpuSafeSpriteQuad(vertices, safeQuads, safeCount)) {
@@ -1068,18 +1094,18 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
     const std::uint32_t positionY = static_cast<std::uint32_t>(ui_geometry_detail::Round(position.y));
     // TextComponent advances its version for text and style changes. Keep the independently
     // authored viewport, entity position, render order and texture checks on this fast path.
-    if (cached != nullptr && cached->Font == font && cached->Texture == texture &&
+    const bool sameLayout = cached != nullptr && cached->Font == font && cached->Texture == texture &&
         cached->RenderStateVersion == renderStateVersion &&
         cached->Key[0] == static_cast<std::uint16_t>(ActiveViewport.x) &&
         cached->Key[1] == static_cast<std::uint16_t>(ActiveViewport.y) &&
         cached->Key[2] == static_cast<std::uint16_t>(ActiveViewport.width) &&
         cached->Key[3] == static_cast<std::uint16_t>(ActiveViewport.height) &&
-        cached->Key[4] == positionX && cached->Key[5] == positionY &&
         cached->Key[10] == bucket && cached->Key[13] == width && cached->Key[14] == height &&
         cached->Key[33] == static_cast<std::uint16_t>(clipRect.x) &&
         cached->Key[34] == static_cast<std::uint16_t>(clipRect.y) &&
         cached->Key[35] == static_cast<std::uint16_t>(clipRect.width) &&
-        cached->Key[36] == static_cast<std::uint16_t>(clipRect.height)) {
+        cached->Key[36] == static_cast<std::uint16_t>(clipRect.height);
+    if (sameLayout && cached->Key[4] == positionX && cached->Key[5] == positionY) {
         if (!HasLoggedFirstUiGeometry) {
             char label[64]{};
             const std::size_t length = diagnosticContent.size() < sizeof(label) - 1u ? diagnosticContent.size() : sizeof(label) - 1u;
@@ -1091,8 +1117,35 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         AppendCachedText(*cached);
         return;
     }
-    // Position or clipping changes rebuild from authored text. Only final quads
-    // are retained; cropped UVs must never be used as the source of a new layout.
+    // Share a single compact layout between moving labels. Static labels keep
+    // their existing packet cache. Never translate already cropped endpoints.
+    const int originX = static_cast<std::int32_t>(positionX);
+    const int originY = static_cast<std::int32_t>(positionY);
+    const bool translating = sameLayout && !cached->InFrame && MovingText.CanPlace(originX, originY);
+    if (translating && MovingOwner == cached) {
+        cached->Count = 0;
+        cached->MinY = 32767;
+        cached->MaxY = -32768;
+        const std::uint32_t revision = AllocatePacketRevision();
+        for (unsigned i = 0; i < MovingText.Size(); ++i) {
+            PendingUiDrawable& pending = cached->Quads[cached->Count];
+            MovingText.Place(i, originX, originY, pending.Vertices);
+            if (!ClipPs1GlyphQuad(pending.Vertices, clipRect)) continue;
+            pending.Kind = PendingKind::Text;
+            pending.Texture = texture;
+            pending.Color = MovingColor;
+            pending.Bucket = bucket;
+            pending.SemiTransparent = MovingSemiTransparent;
+            pending.PacketRevision = revision;
+            if (pending.Vertices[0].y < cached->MinY) cached->MinY = pending.Vertices[0].y;
+            if (pending.Vertices[3].y > cached->MaxY) cached->MaxY = pending.Vertices[3].y;
+            ++cached->Count;
+        }
+        cached->Key[4] = positionX;
+        cached->Key[5] = positionY;
+        AppendCachedText(*cached);
+        return;
+    }
     const float fontScale = text->get_FontScale() > 0.0001f ? text->get_FontScale().ToSingle() : 0.0001f;
     HeCppString content = text->get_Text();
     if (text->get_WrapText()) {
@@ -1186,6 +1239,8 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
             }
         }
     }
+    // An evicted slot may have been the current moving run.
+    if (cached == MovingOwner) MovingOwner = nullptr;
     const bool baseMatches = cached != nullptr && cached->Drawable == text && cached->Font == font && cached->Texture == texture &&
                              __builtin_memcmp(cached->Key, key, sizeof(key)) == 0;
     bool contentMatches = baseMatches && cached->Content.size() == content.size() &&
@@ -1207,11 +1262,24 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
                 if (oldChar != newChar) compatible = false;
                 continue;
             }
-            Ps1TextGlyph oldGlyph{}, newGlyph{};
-            if (!lookup(oldChar, oldGlyph) || !lookup(newChar, newGlyph)) { compatible = false; break; }
-            if (oldChar != newChar && !CanReusePs1TextGlyphGeometry(oldGlyph, newGlyph)) {
-                compatible = false;
-                break;
+            if (oldChar != newChar) {
+                Ps1TextGlyph oldGlyph{}, newGlyph{};
+                if (!lookup(oldChar, oldGlyph) || !lookup(newChar, newGlyph) ||
+                    !CanReusePs1TextGlyphGeometry(oldGlyph, newGlyph)) {
+                    compatible = false;
+                    break;
+                }
+                // A viewport can itself crop the glyph, even with no clip component.
+                for (unsigned pass = 0; pass < visiblePasses; ++pass) {
+                    if (quad + pass >= cached->Count) { compatible = false; break; }
+                    const auto& v = cached->Quads[quad + pass].Vertices;
+                    if (v[0].u != oldGlyph.sourceX || v[0].v != oldGlyph.sourceY ||
+                        v[3].u != oldGlyph.sourceX + oldGlyph.sourceWidth ||
+                        v[3].v != oldGlyph.sourceY + oldGlyph.sourceHeight) {
+                        compatible = false;
+                        break;
+                    }
+                }
             }
             quad = static_cast<std::uint16_t>(quad + visiblePasses);
         }
@@ -1246,12 +1314,31 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
             contentMatches = true;
         }
     }
+    if (baseMatches && !contentMatches && !cached->InFrame && passCount == 1 &&
+        passes[0].color.W != 0) {
+        const Ps1TextLineStyle style{static_cast<float>(originX), static_cast<float>(originY),
+            lineHeight, spaceWidth, fontScale, static_cast<float>(size.X), alignment,
+            width, height, ActiveViewport, clipRect};
+        if (TryUpdatePs1TextLines(cached->Content.data(), cached->Content.size(), content.data(), content.size(),
+                                  style, lookup, cached->Quads, cached->Count, cached->MinY, cached->MaxY,
+                                  Pending + PendingCount, PendingUiCapacity - PendingCount, AllocatePacketRevision())) {
+            cached->Content = content;
+            contentMatches = true;
+        }
+    }
     if (baseMatches && contentMatches) {
         cached->RenderStateVersion = renderStateVersion;
         AppendCachedText(*cached);
         return;
     }
     const std::uint16_t pendingStart = PendingCount;
+    bool recordMovement = translating && passCount == 1 && passes[0].color.W != 0;
+    if (recordMovement) {
+        MovingOwner = nullptr;
+        MovingText.Begin(originX, originY);
+        MovingColor = passes[0].gpuColor;
+        MovingSemiTransparent = passes[0].semiTransparent;
+    }
     const auto emit = [&](char, const Ps1TextGlyph& glyph, float x, float y) {
         const Ps1GlyphTexelRect source{glyph.sourceX, glyph.sourceY, glyph.sourceWidth, glyph.sourceHeight};
         for (unsigned passIndex = 0; passIndex < passCount; ++passIndex) {
@@ -1270,7 +1357,10 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
             pending.Color = pass.gpuColor;
             pending.Bucket = bucket;
             pending.SemiTransparent = pass.semiTransparent;
-            pending.IsSprite = true;
+            if (recordMovement) {
+                recordMovement = MovingText.Record({x + pass.x, y + pass.y},
+                    {glyph.width * fontScale, glyph.height * fontScale}, ActiveViewport, pending.Vertices);
+            }
             if (!ClipPs1GlyphQuad(pending.Vertices, clipRect)) continue;
             if (!AppendPending(pending)) return false;
             ++QueuedGlyphQuads;
@@ -1288,7 +1378,8 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
                           static_cast<int>(position.y), size.X, size.Y, static_cast<int>(parentScale.y * 1000.0f),
                           static_cast<unsigned>(pendingStart), label);
     }
-    if (cached != nullptr && !cached->InFrame && laidOut && FailureMarker == nullptr && PendingCount - pendingStart <= 96u) {
+    if (cached != nullptr && !cached->InFrame && laidOut && FailureMarker == nullptr && PendingCount - pendingStart <= Ps1MovingText::Capacity) {
+        if (recordMovement) MovingOwner = cached;
         cached->Drawable = text;
         cached->Font = font;
         cached->Texture = texture;

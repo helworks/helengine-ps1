@@ -1,3 +1,7 @@
+#include "platform/ps1/rendering/Ps1TextLineCache.hpp"
+#include <initializer_list>
+#include "platform/ps1/rendering/Ps1RectGeometryCache.hpp"
+#include "platform/ps1/rendering/Ps1MovingText.hpp"
 #include "platform/ps1/rendering/Ps1AuthoredUiGeometry.hpp"
 #include "platform/ps1/rendering/Ps1SpriteGeometryCache.hpp"
 #include "platform/ps1/rendering/Ps1VramAllocator.hpp"
@@ -45,7 +49,158 @@ static void TestTextRebuildAfterScrollAndClipChanges() {
     }
 }
 
+static void TestRetainedRectangles() {
+    Ps1RectGeometryCache cache;
+    Ps1RectGeometryCache::Mesh scratch;
+    Ps1RectGeometryCache::Key key{{10, 8}, {1, 1}, 40, 8, 0, 0, {0, 0, 320, 240}};
+    const auto* mesh = cache.Resolve(0, key, scratch);
+    assert(mesh && mesh != &scratch && mesh->Count == 2 && mesh->FillCount == 2);
+    assert(cache.Resolve(0, key, scratch) == mesh);
+    assert(mesh->Triangles[0].c.x == 50);
+    key.Width = 0;
+    assert(cache.Resolve(0, key, scratch)->Count == 0);
+    key.Width = 50;
+    key.Viewport.x = 8;
+    key.Position.x = 4;
+    key.Scale.x = 2;
+    key.Border = 1;
+    mesh = cache.Resolve(0, key, scratch);
+    assert(mesh && mesh->Count == 10 && mesh->Triangles[0].a.x == 13);
+    key.Rotation = 0.15f;
+    mesh = cache.Resolve(0, key, scratch);
+    assert(mesh && mesh->Count == 10);
+    assert(cache.Resolve(Ps1RectGeometryCache::Capacity, key, scratch) == &scratch);
+    assert(__builtin_memcmp(mesh->Triangles, scratch.Triangles, sizeof(scratch.Triangles)) == 0);
+    key.Scale.y = -1;
+    assert(!cache.Resolve(0, key, scratch));
+    key.Scale.y = 1;
+    assert(cache.Resolve(0, key, scratch)->Count == 10);
+}
+
+static void TestMovingTextLayout() {
+    Ps1MovingText layout;
+    const Ps1ScreenRect viewport{2, 3, 320, 240};
+    const Ps1GlyphTexelRect uv{240, 8, 16, 18};
+    const Ps1UiSize size{10, 12};
+    Ps1UiVertex first[4]{};
+    layout.Begin(40, 10);
+    assert(TryBuildGlyphQuadTexels({40.5f, 9.5f}, size, uv, 256, 256, viewport, first));
+    assert(layout.Record({40.5f, 9.5f}, size, viewport, first));
+    // Cross zero, crop both edges, leave the clip, then restore the full source.
+    for (int x = -22; x <= 100; ++x) {
+        Ps1UiVertex moved[4]{}, direct[4]{};
+        assert(layout.CanPlace(x, 0));
+        layout.Place(0, x, 0, moved);
+        assert(TryBuildGlyphQuadTexels({x + 0.5f, -0.5f}, size, uv, 256, 256, viewport, direct));
+        assert(__builtin_memcmp(moved, direct, sizeof(moved)) == 0);
+        const Ps1ScreenRect clip{10, 5, 25, 7};
+        assert(ClipPs1GlyphQuad(moved, clip) == ClipPs1GlyphQuad(direct, clip));
+        assert(__builtin_memcmp(moved, direct, sizeof(moved)) == 0);
+    }
+    assert(!layout.CanPlace(32000, 0));
+    while (layout.Size() < Ps1MovingText::Capacity)
+        assert(layout.Record({40.5f, 9.5f}, size, viewport, first));
+    assert(!layout.Record({40.5f, 9.5f}, size, viewport, first));
+}
+
+struct LinePacket {
+    Ps1UiVertex Vertices[4]{};
+    std::uint32_t PacketRevision = 0;
+    unsigned Material = 0;
+};
+
+static void TestMultilinePacketUpdates() {
+    constexpr unsigned limit = 48;
+    Ps1TextLineStyle style{12, 5, 17.5f, 7, 0.45f, 46, Ps1TextAlignment::Right,
+                           256, 256, {0, 0, 320, 240}, {0, 0, 320, 240}};
+    unsigned lookups = 0;
+    const auto lookup = [&](char c, Ps1TextGlyph& glyph) {
+        ++lookups;
+        if (c == '?') return false;
+        const bool narrow = c == '1';
+        glyph = {narrow ? 14.f : 20.f, narrow ? 25.f : 24.f, narrow ? 8.f : 9.f,
+                 narrow ? 13.f : 19.f, static_cast<std::int16_t>((c % 10) * 20), 32,
+                 static_cast<std::int16_t>(narrow ? 14 : 20), 24, true, -1};
+        return true;
+    };
+    const auto full = [&](const char* text, LinePacket* packets) {
+        unsigned count = 0;
+        const auto emit = [&](char, const Ps1TextGlyph& g, float x, float y) {
+            assert(count < limit);
+            LinePacket& p = packets[count];
+            if (!TryBuildGlyphQuadTexels({x, y}, {g.width * style.Scale, g.height * style.Scale},
+                {g.sourceX, g.sourceY, g.sourceWidth, g.sourceHeight},
+                style.TextureWidth, style.TextureHeight, style.Viewport, p.Vertices)) return false;
+            if (ClipPs1GlyphQuad(p.Vertices, style.Clip)) {
+                p.PacketRevision = 1;
+                p.Material = 57;
+                ++count;
+            }
+            return true;
+        };
+        assert(LayoutPs1Text(text, __builtin_strlen(text), style.X, style.Y, style.LineHeight,
+                             style.SpaceWidth, style.Scale, style.BoxWidth, style.Alignment, lookup, emit));
+        return static_cast<std::uint16_t>(count);
+    };
+    LinePacket cache[limit]{}, scratch[limit]{}, expected[limit]{};
+    std::uint16_t count = 0;
+    std::int16_t low = 0, high = 0;
+    const auto update = [&](const char* before, const char* after, unsigned available) {
+        lookups = 0;
+        return TryUpdatePs1TextLines(before, __builtin_strlen(before), after, __builtin_strlen(after),
+                                     style, lookup, cache, count, low, high, scratch, available, 2);
+    };
+    const auto compare = [&](const char* before, const char* after) {
+        count = full(before, cache);
+        assert(update(before, after, limit));
+        assert(count == full(after, expected));
+        int top = 32767, bottom = -32768;
+        for (unsigned i = 0; i < count; ++i) {
+            assert(cache[i].Material == 57);
+            assert(__builtin_memcmp(cache[i].Vertices, expected[i].Vertices, sizeof(cache[i].Vertices)) == 0);
+            if (expected[i].Vertices[0].y < top) top = expected[i].Vertices[0].y;
+            if (expected[i].Vertices[3].y > bottom) bottom = expected[i].Vertices[3].y;
+        }
+        assert(low == top && high == bottom);
+    };
+
+    const char* before = "01/10\n99\n31\nMAX\n1\n32\n0\n0";
+    const char* after = "01/10\n100\n31\nMAX\n1\n32\n0\n0";
+    for (auto align : {Ps1TextAlignment::Left, Ps1TextAlignment::Center, Ps1TextAlignment::Right}) {
+        style.Alignment = align;
+        compare(before, after);
+        assert(cache[0].PacketRevision == 1 && cache[5].PacketRevision == 2);
+        assert(cache[8].PacketRevision == 2);  // shifted following row
+        compare(after, before);
+        compare("1 \n\n--\n9\n", " 2\n7\n31\n\n");
+        compare("99\n88\n9\n10", "100\n8\n\n111");
+    }
+    count = full("11\n2\n33", cache);
+    assert(update("11\n2\n33", "11\n1\n33", limit));
+    assert(lookups == 2);  // right alignment measures and emits only the middle line
+    assert(cache[0].PacketRevision == 1 && cache[2].PacketRevision == 2 && cache[3].PacketRevision == 1);
+
+    // Failure after staging a changed line must not expose any partially edited packets.
+    LinePacket original[limit]{};
+    count = full(before, cache);
+    __builtin_memcpy(original, cache, sizeof(cache));
+    const auto saved = count;
+    assert(!update(before, after, saved));
+    assert(!update(before, "7\n9", limit));
+    assert(count == saved && __builtin_memcmp(original, cache, sizeof(cache)) == 0);
+    count = full("1?\n9", cache);
+    assert(!update("1?\n9", "12\n9", limit));
+    style.Clip = {0, 0, 55, 240};
+    compare("99\n33", "11\n33");
+    style.Clip = {0, 0, 320, 19};
+    count = full("99\n33", cache);
+    assert(!update("99\n33", "91\n33", limit));
+}
+
 int main() {
+    TestMultilinePacketUpdates();
+    TestRetainedRectangles();
+    TestMovingTextLayout();
     // The final physical badge ignores the preceding camera's partial viewport and clip.
     {
         const Ps1ScreenRect partial{160, 120, 160, 120};

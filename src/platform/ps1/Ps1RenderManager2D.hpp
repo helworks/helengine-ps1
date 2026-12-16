@@ -6,6 +6,8 @@
 #include "RenderManager2D.hpp"
 #include "platform/ps1/rendering/Ps1AuthoredUiGeometry.hpp"
 #include "platform/ps1/rendering/Ps1SpriteGeometryCache.hpp"
+#include "platform/ps1/rendering/Ps1RectGeometryCache.hpp"
+#include "platform/ps1/rendering/Ps1MovingText.hpp"
 #include "platform/ps1/rendering/Ps1TextLayout.hpp"
 #include "platform/ps1/rendering/Ps1RasterRenderer.hpp"
 #include "platform/ps1/rendering/Ps1VramAllocator.hpp"
@@ -96,7 +98,9 @@ private:
         std::uint16_t Bucket = 0;
         PendingKind Kind = PendingKind::Shape;
         bool SemiTransparent = false;
-        bool IsSprite = false;
+        // Text and sprite packets both use textured quads. Derive the flag
+        // from Kind to save one aligned word per pending and retained packet.
+        bool IsTextured() const { return Kind != PendingKind::Shape; }
         std::uint32_t PacketRevision = 0;
     };
 
@@ -110,7 +114,7 @@ private:
         std::uint16_t Count = 0;
         // PendingOrder may still point into this entry until the current frame is flushed.
         bool InFrame = false;
-        PendingUiDrawable Quads[96]{};
+        PendingUiDrawable Quads[Ps1MovingText::Capacity]{};
         // Compare exact ancestor component membership before reusing interface
         // casts. Clip geometry still resolves every frame as scroll offsets move.
         const ::Component* ClipComponents[64]{};
@@ -178,6 +182,12 @@ private:
     std::uint32_t NextPacketRevision = 0;
     Ps1TextGlyphCache GlyphCache;
     Ps1SpriteGeometryCache SpriteGeometryCache;
+    Ps1RectGeometryCache RectCache;
+    Ps1MovingText MovingText;
+    CachedText* MovingOwner = nullptr;
+    psyqo::Color MovingColor{};
+    bool MovingSemiTransparent = false;
+    bool CheckOrderAfterVisit = true;
     bool QueueOpen = false;
     bool PreloadingTextTextures = false;
     bool HasUiBounds = false;
