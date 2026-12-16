@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>GPU do PS1 · Helworks</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17151e;color:#f4f0f9;font:15px/1.5 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1100px,94%);margin:30px auto}
+header,nav,.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;padding-bottom:16px;border-bottom:1px solid #423950}
+header strong{letter-spacing:.1em;font-size:13px;color:#cdabff}
+h1{font-size:clamp(27px,5vw,38px);letter-spacing:-.03em;line-height:1.12;margin:32px 0 12px}
+p,small,dt,footer,header span{color:#c2b6d1}
+p{max-width:72ch;margin:6px 0 18px}
+.bar{gap:8px 26px;color:#c2b6d1}
+.bar b{font-size:20px;color:#a8f1d4}
+nav{margin:26px 0 14px}
+button,input{border:1px solid #61576c;background:#25212f;color:inherit;border-radius:6px;font:inherit;padding:7px 13px}
+button,summary{cursor:pointer}
+button[aria-pressed=true]{background:#dac1ff;border-color:#dac1ff;color:#231b31}
+button small{color:inherit;margin-left:7px}
+input{margin-left:auto;min-width:0}
+input::placeholder{color:#b9acc9}
+:focus-visible{outline:3px solid #98ffdb;outline-offset:2px}
+.event{border-top:1px solid #443b50}
+.event>summary{display:grid;grid-template-columns:58px 56px 1fr auto;align-items:center;padding:13px 14px;gap:8px}
+.event>summary:hover,.event[open]>summary{background:#362b46}
+.event>summary span{color:#d7b8ff;font-weight:600}
+.event>summary code::after{content:' +';color:#dabbff}
+.event[open]>summary code::after{content:' −'}
+section{display:grid;grid-template-columns:1fr 1fr;background:#211d2c;gap:34px;padding:18px}
+section>div{min-width:0;overflow:auto}
+h3{font-size:15px;margin:2px 0 12px;font-weight:600;color:#eadbff}
+section p,footer{font-size:13px}
+em{display:inline-block;font-style:normal;font-size:12px;color:#ffd396;margin-left:10px}
+table{border-collapse:collapse;width:100%;text-align:left}
+td,code,dd,pre{font:14px/1.55 Consolas,monospace}
+td,th{padding:6px 8px 6px 0;white-space:nowrap}
+th{font-size:12px;color:#c2b6d1}
+td:last-child{color:#a8f1d4}
+dl{margin:0 0 14px}
+dl div{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+td,dl div{border-top:1px solid #41394b}
+dd{margin:0;text-align:right}
+pre{overflow:auto}
+footer{border-top:1px solid #443b50;padding:18px 0;overflow-wrap:anywhere}
+footer code{font-size:12px}
+@media(max-width:760px){section{grid-template-columns:1fr;gap:14px;padding:12px}input{width:100%}.event>summary{grid-template-columns:32px 30px 1fr auto;padding:10px 4px;font-size:14px;gap:5px}.event code,td{font-size:12px}main{margin-top:18px}}
+</style>
+<main>
+<header><strong>HELWORKS / PS1</strong><span>@STATUS@ · Perfil @PROFILE@</span></header>
+<h1>Comandos da GPU</h1>
+<p>Abra um desenho para conferir as palavras enviadas e o estado da GPU ao executar o comando.</p>
+<div class="bar"><span><b>@FRAMES@</b> quadros</span><span><b>@WORDS@</b> palavras</span><span><b>@TOTAL@</b> despachos</span></div>
+<nav aria-label="Filtrar por quadro"><button aria-pressed="true" data-id="">Todos</button>@BUTTONS@
+<input type="search" aria-label="Filtrar desenhos" placeholder="Buscar desenho ou opcode"></nav>
+<p role="status" id="count"></p>
+@ROWS@
+<footer>Despachos em quadro posterior ao envio · @DEFERRED@<br>Possíveis descartes por reset da fila · @DISCARDS@
+<p>Uma chamada ao rasterizador pode produzir pixels que ficam fora da área exibida. A captura registra o despacho do comando.</p>
+<code>SHA-256 · @HASH@</code></footer>
+</main>
+<script>
+'use strict';
+const buttons = Array.from(document.querySelectorAll('button[data-id]'));
+const rows = Array.from(document.querySelectorAll('.event'));
+const search = document.querySelector('input');
+let frame = '';
+function filter(){
+  const term = search.value.trim().toLocaleLowerCase('pt-BR');
+  let n = 0;
+  for(const row of rows){
+    row.hidden = (frame !== '' && row.dataset.frame !== frame) ||
+      !row.querySelector('summary').textContent.toLocaleLowerCase('pt-BR').includes(term);
+    if(!row.hidden) n++;
+  }
+  document.getElementById('count').textContent = n === 1 ? '1 despacho visível' : n+' despachos visíveis';
+}
+for(const button of buttons) button.addEventListener('click',()=>{
+  frame = button.dataset.id;
+  for(const b of buttons) b.setAttribute('aria-pressed', String(b===button));
+  filter();
+});
+search.addEventListener('input',filter);
+if(rows.length) rows[0].open = true;
+filter();
+</script>
+</html>
