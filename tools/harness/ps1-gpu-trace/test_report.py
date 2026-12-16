@@ -33,6 +33,30 @@ class Reports(unittest.TestCase):
         ):
             pin = sha256(schema.encode('ascii') + b'\0' + pin + bytes.fromhex(''.join(files))).digest()
         self.assertEqual(WINDOW_PIN, pin.hex())
+        import warm
+        self.assertEqual(warm.WINDOW, WINDOW_PIN)
+        self.assertEqual(warm.GPU, files[0])
+        hashes = (
+            'a1d2c0e8fd4ec3116337f6a023eabd49661d778b35938bc73e71700f7b898783',
+            '1595969a8bcc2de963bb95b3048c2144d02ee47bd497a06ebf868ff93de030ea',
+            '91c595312f2edf9cd03e141c9c70dbd130b3a33508796680e6a203f8479582de',
+            '216a19a032e49c849014c301c34dc7f7c8945574905752f6c2844e6b3c56c922',
+        )
+        self.assertEqual(capture.WARM_PIN, sha256(b'helworks.ps1.gpu.warm.v1\0' + pin +
+                         bytes.fromhex(''.join(hashes))).hexdigest())
+
+    def test_delayed_clock(self):
+        data = rows(0x020000ff,0,write(0x00100040,frame=2))
+        for target in ('8000:256', '8000:256:4:1:1:1:gpu=8000'):
+            data[0]['profile'] = target + ':after=1'
+            self.assertTrue(inspect_trace(BytesIO(wire(data)))['summary']['complete'])
+        for profile in ('100:2:after=1', '8000:2:after=0', '8000:2:after=2',
+                        '8000:2:after=01', '8000:2:after=1:after=1', '8000:2:1:after=1'):
+            data[0]['profile'] = profile
+            self.assertRaises(ValueError, inspect_trace, BytesIO(wire(data)))
+        for delay, cpu in ((True,8000), (-1,8000), (2,8000), (1,100)):
+            with self.assertRaisesRegex(ValueError,'CPU switch'):
+                capture.capture(None,None,None,dict(cpu_percent=cpu),2,10,cpu_after=delay)
 
     def test_cross_frame(self):
         data = rows(control(0x04000002), 0x020000ff, write(0,source='dma'),
@@ -116,7 +140,10 @@ class Reports(unittest.TestCase):
                     for file,key in [('sub','TRACE'),('exec','EXECUTION')]:
                         events = (bundle/(file+'.jsonl')).read_bytes().splitlines(keepends=True)
                         prefix = 'HELWORKS_PS1_GPU_'
-                        header = dict(json.loads(events[0]),profile=token(cfg),
+                        value = token(cfg)
+                        if prefix+'CPU_AFTER' in self.env:
+                            value += ':after=' + self.env[prefix+'CPU_AFTER']
+                        header = dict(json.loads(events[0]),profile=value,
                                       run_id=self.env[prefix+'RUN_ID'],
                                       content_sha256=self.env[prefix+'CONTENT_SHA256'])
                         path = Path(self.env[prefix+key])
@@ -147,6 +174,15 @@ class Reports(unittest.TestCase):
             self.assertEqual(result['dispatch']['draws'],7)
             self.assertEqual(result['binding']['launch_id'],'unit-test')
             self.assertFalse(result['qualification'])
+            if (bundle/'warm/mednafen').is_file():
+                cfg['cpu_percent'] = 8000
+                digest = capture.experiment.digest(bundle/'warm/mednafen')
+                with patch.object(capture.experiment,'session',session), \
+                     patch.object(capture.experiment,'Mcp',Client), \
+                     patch.object(capture,'vram',return_value='0'*64):
+                    result = capture.capture(bundle,media,root/'warm',cfg,3,100,cpu_after=2)
+                self.assertEqual(result['cpuSchedule']['firstAcceleratedFrame'],3)
+                self.assertEqual(result['dispatch']['header']['profile'],'8000:2:gpu=125:after=2')
 
 
 if __name__ == '__main__':

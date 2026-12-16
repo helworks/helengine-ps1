@@ -14,6 +14,7 @@ from report import inspect_trace
 from hardware import require
 
 WINDOW_PIN = '80b3f02169e2fc474381827d8e4b27d344a6d77af6d55cf29f31da364b901298'
+WARM_PIN = '34cd46f209a0af05a24b85e290a7357c657082da2d738b23f29000f07adc2a1c'
 
 
 def token(cfg):
@@ -44,17 +45,20 @@ def vram(client, launch, frame):
     return digest.hexdigest()
 
 
-def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True):
+def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True, cpu_after=0):
     require(type(frames) is int and frames > 0 and type(limit) is int and 1 <= limit <= 10_000_000,
             'frame count or word limit')
-    binary = (bundle/'window/emucap-mcp').resolve(strict=True)
-    guest = (bundle/'window/mednafen').resolve(strict=True)
+    require(type(cpu_after) is int and 0 <= cpu_after < frames and cpu_after <= 9999999
+            and (not cpu_after or cfg['cpu_percent'] > 100), 'invalid CPU switch frame')
+    variant, pin = ('warm', WARM_PIN) if cpu_after else ('window', WINDOW_PIN)
+    binary = (bundle/variant/'emucap-mcp').resolve(strict=True)
+    guest = (bundle/variant/'mednafen').resolve(strict=True)
     meta = json.loads(guest.with_suffix('.emucap-build.json').read_bytes(), object_pairs_hook=hardware.unique)
-    require(meta['patchset_sha256'] == WINDOW_PIN and meta['binary_sha256'] == experiment.digest(guest),
+    require(meta['patchset_sha256'] == pin and meta['binary_sha256'] == experiment.digest(guest),
             'unexpected trace build')
     media = media.resolve(strict=True)
     identity = experiment.media_digest('ps1', media)
-    expected = token(cfg)
+    expected = token(cfg) + (f':after={cpu_after}' if cpu_after else '')
     rid = secrets.token_hex(16)
     output = output.absolute()
     output.mkdir(mode=0o700, exist_ok=False)
@@ -67,6 +71,8 @@ def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True):
                    HELWORKS_PS1_GPU_FRAMES=str(frames),
                    HELWORKS_PS1_GPU_RUN_ID=rid, HELWORKS_PS1_GPU_CONTENT_SHA256=identity,
                    HELWORKS_PS1_GPU_LIMIT=str(limit), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
+        if cpu_after:
+            env['HELWORKS_PS1_GPU_CPU_AFTER'] = str(cpu_after)
         if dispatch:
             env['HELWORKS_PS1_GPU_EXECUTION'] = str(draws)
         return experiment.Mcp(executable, env, log_dir)
@@ -92,9 +98,15 @@ def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True):
             and summary['end']['frames'] == frames and summary['end']['written'] > 0, 'trace coverage')
     report.update(binding=hardware.binding(hw), runId=rid, frame=frames, vramSha256=pixels,
                   mcpSha256=experiment.digest(binary), emulator=meta, input='neutral')
+    if cpu_after:
+        report['cpuSchedule'] = dict(stockThroughFrame=cpu_after, firstAcceleratedFrame=cpu_after+1,
+                                     targetPercent=cfg['cpu_percent'])
     if dispatch:
         from execution.validate import validate
         report['dispatch'] = validate(words, draws, submissions_sha256=summary['sha256'])
+        if cpu_after:
+            require((report['dispatch']['last_draw_frame'] or 0) > cpu_after,
+                    'no GPU dispatch after CPU switch')
     with (output/'report.json').open('x', encoding='utf8') as out:
         json.dump(report, out, sort_keys=True, allow_nan=False)
     return report
@@ -107,6 +119,8 @@ if __name__ == '__main__':
     cli.add_argument('--frames', type=int, required=True)
     cli.add_argument('--limit', type=int, default=1_000_000)
     cli.add_argument('--cpu', type=int, default=100)
+    cli.add_argument('--cpu-after', type=int, default=0, metavar='N',
+                     help='keep CPU at 100%% through frame N, then use --cpu (requires warm build)')
     cli.add_argument('--ram', type=int, default=2)
     cli.add_argument('--submissions-only', action='store_true')
     hardware.io_arguments(cli)
@@ -114,7 +128,10 @@ if __name__ == '__main__':
     a = cli.parse_args()
     try:
         cfg = list(hardware.plan('ps1', a.cpu, {'ram':a.ram}, hardware.io_overrides(a), a.gpu).values())[-1]
-        r = capture(a.bundle, a.media, a.output, cfg, a.frames, a.limit, dispatch=not a.submissions_only)
+        r = capture(a.bundle, a.media, a.output, cfg, a.frames, a.limit,
+                    dispatch=not a.submissions_only, cpu_after=a.cpu_after)
         print(json.dumps(r['summary'], indent=2))
+        if 'dispatch' in r:
+            print(json.dumps({k:r['dispatch'][k] for k in ('draws','last_draw_frame','trailing_frames')}))
     except (ValueError, OSError, RuntimeError, KeyError) as exc:
         cli.error(str(exc))

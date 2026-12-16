@@ -52,8 +52,9 @@ def _header(row, run_id, content):
     token = row['profile']
     if token is not None:
         match = type(token) is str and re.fullmatch(
-            r'([1-9][0-9]{2,3}):(2|8|256)(?::(?:[1-9]|1[0-6])){0,4}(?::gpu=([1-9][0-9]{2,3}))?',token)
-        require(match and token.split(':gpu=')[0].count(':') in (1,5)
+            r'([1-9][0-9]{2,3}):(2|8|256)(?:(?::(?:[1-9]|1[0-6])){4})?'
+            r'(?::gpu=([1-9][0-9]{2,3}))?(?::after=([1-9][0-9]{0,6}))?',token)
+        require(match and (not match[4] or int(match[1]) > 100)
                 and int(match[1]) <= 8000 and int(match[3] or 100) <= 8000, 'profile')
 
 
@@ -258,6 +259,8 @@ def decode(path, *, on_packet=None, strict=True, run_id=None, content_sha256=Non
             require(all(uint(row[k]) for k in ('frames','seen','written','dropped'))
                     and row['frames'] >= frame and row['seen'] == seq + row['dropped']
                     and row['written'] == seq == min(row['seen'],header['limit']), 'end totals')
+            if ':after=' in (header['profile'] or ''):
+                require(row['frames'] > int(header['profile'].split(':after=')[1]), 'CPU never switched')
             end = row
             continue
         require(row['type']=='word' and seq < header['limit'], 'word outside limit')

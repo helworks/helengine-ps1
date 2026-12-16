@@ -85,11 +85,21 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(report['kinds'], dict(polygon=2, polyline=3, vram_copy=1))
         self.assertEqual(report['rejected'], 1)
         self.assertEqual(report['possible_fifo_discards'], 0)
+        self.assertEqual(report['last_draw_frame'], 2)
+        self.assertEqual(report['trailing_frames'], 0)
         pins = {k: report[k] for k in ('submissions_sha256', 'execution_sha256')}
         self.assertEqual(check(a, b, **pins), report)
         for left, right in [(b' '+a, b), (a, b' '+b)]:
             with self.assertRaises(ValueError):
                 check(left, right, **pins)
+
+    def test_silent_tail(self):
+        sub, exe = fixture()
+        for rows in (sub,exe):
+            rows[-1]['frames'] = 900
+        report = check(encode(sub),encode(exe))
+        self.assertEqual(report['last_draw_frame'], 2)
+        self.assertEqual(report['trailing_frames'], 898)
 
     def test_corruption(self):
         for i, edits in [

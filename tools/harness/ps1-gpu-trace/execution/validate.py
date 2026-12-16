@@ -189,6 +189,8 @@ def validate(submissions: Path, execution: Path, *, submissions_sha256=None, exe
     return dict(qualification=False, header=wire.header, frames=wire.end,
                 submissions_sha256=wire.sha, execution_sha256=digest.hexdigest(),
                 words=len(wire.words), rejected=decoded['rejected'], draws=check.count,
+                last_draw_frame=check.frame if check.count else None,
+                trailing_frames=wire.end-check.frame if check.count else wire.end,
                 parts=dict(check.parts), kinds=dict(check.kinds), state_flags=dict(check.flags),
                 deferred_frames=check.delayed, possible_fifo_discards=check.flushed)
 
