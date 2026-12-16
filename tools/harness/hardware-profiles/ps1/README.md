@@ -108,7 +108,11 @@ bash "$H/ps1/test_map.sh" "$core"
 bash "$H/ps1/test_card.sh" "$core" "$TMPDIR"
 ```
 
-O Mednafen e o MCP Linux x86-64 foram compilados e ligados em `builds/helengine-ps1/ps1-gpu-8000`. As bibliotecas de runtime ficam em `runtime`. A compilação do MCP requer glibc 2.39 e se identifica como `unknown-dirty` porque os fontes foram preparados sem o diretório Git. Faltam o boot do jogo, a restauração de um save real com 256 MiB e a medição da taxa efetiva em uma cena. Os ensaios de GP0 medem a sinalização de término de um comando.
+O Mednafen e o MCP Linux x86-64 foram compilados e ligados em `builds/helengine-ps1/ps1-gpu-8000`. As bibliotecas de runtime ficam em `runtime`. A compilação do MCP requer glibc 2.39 e se identifica como `unknown-dirty` porque os fontes foram preparados sem o diretório Git.
+
+No [ensaio do Demo Disc](../../ps1-gpu-trace/README.md#demo-disc-no-servidor-linux), a cena A do piloto de Code funcionou com 256 MiB e GPU a 8000%. A CPU a 8000% desde o boot deixou de produzir desenhos após F329. No tracer, use `--cpu 8000 --cpu-after 800` com a variante `warm` para iniciar a 100% e acelerar a partir de F801. Essa configuração manteve atividade até F1200. A leitura a 4× com busca a 2× passou no teste de 900 quadros. A leitura a 8× ou 16× com busca normal interrompeu os desenhos em F80.
+
+Faltam a restauração de um save real com 256 MiB e a medição da taxa efetiva em uma cena. Os ensaios de GP0 medem a sinalização de término de um comando.
 
 ## Histórico da versão anterior aos controles de I/O
 
