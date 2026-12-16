@@ -398,7 +398,10 @@ to `scripts/build.ps1` after the authored project has generated Core. The switch
 is valid only with `-Authored -Configuration Release`; use a separate
 `-NativeObjectCacheRoot` for profile-on and profile-off measurements. The guest
 writes one `HE_CPU_WINDOW` report per 600 sampled frames, followed by phase and
-component rows. The profile observes CPU submission work and does not measure
+component rows. Through the shared build-platform wrapper set HELENGINE_PS1_CPU_PROFILE=1
+in the build process and point HELENGINE_PS1_BUILD_RUN_ROOT at an isolated directory
+whose parent is separate from the normal build's native object cache.
+The profile observes CPU submission work and does not measure
 the GPU rasterizer.
 
 As of csharpcodegen `46b6371` (engine revision `881f9bf0`) the generator's

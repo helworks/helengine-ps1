@@ -17,7 +17,8 @@ param(
 
     [switch] $Authored,
 
-    [switch] $CpuProfile,
+    # The shared platform builder forwards environment settings to this authored Release build.
+    [switch] $CpuProfile = ($env:HELENGINE_PS1_CPU_PROFILE -eq '1'),
 
     [string] $AuthoredContentRoot,
 
@@ -275,10 +276,24 @@ function Confirm-PinnedSdkPatch {
     $status = @(& git -C $SdkRoot status --porcelain)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect pinned SDK checkout.' }
     if ($status.Count -eq 0) {
-        & git -C $SdkRoot apply --check $PatchPath
-        if ($LASTEXITCODE -ne 0) { throw 'Existing pinned SDK patch does not apply cleanly.' }
-        & git -C $SdkRoot apply $PatchPath
-        if ($LASTEXITCODE -ne 0) { throw 'Applying existing pinned SDK patch failed.' }
+        # A second independent build can reach a pristine shared SDK at the same time.
+        $prepare = [Threading.Mutex]::new($false, 'helengine-ps1-nugget-prepare')
+        $held = $false
+        try {
+            try { $held = $prepare.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $held = $true }
+            if (!$held) { throw 'Timed out waiting for PS1 SDK preparation.' }
+            $status = @(& git -C $SdkRoot status --porcelain)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot recheck SDK checkout.' }
+            if ($status.Count -eq 0) {
+                & git -C $SdkRoot apply --check $PatchPath
+                if ($LASTEXITCODE -ne 0) { throw 'Existing pinned SDK patch does not apply cleanly.' }
+                & git -C $SdkRoot apply $PatchPath
+                if ($LASTEXITCODE -ne 0) { throw 'Applying existing pinned SDK patch failed.' }
+            }
+        } finally {
+            if ($held) { $prepare.ReleaseMutex() }
+            $prepare.Dispose()
+        }
     }
     $savedIndex = $env:GIT_INDEX_FILE
     try {
@@ -313,45 +328,70 @@ function Copy-InputPath {
         $files = @(Get-Item -LiteralPath $resolved -Force)
     }
 
+    $prefix = $base.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+    $target = [IO.Path]::Combine($DestinationRoot, $RelativeRoot)
     foreach ($file in $files) {
-        $relative = Get-RelativeInputPath -BasePath $base -FullPath $file.FullName
+        if (!$file.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'Staging input escapes source directory.' }
+        $relative = $file.FullName.Substring($prefix.Length)
         $segments = $relative -split '[\\/]'
         if ($segments -contains '.git' -or $segments -contains 'out' -or $segments -contains 'bin' -or $segments -contains 'obj') { continue }
         if ($file.Extension -in @('.o', '.dep', '.a', '.elf', '.map', '.ps-exe', '.cpe')) { continue }
-        $destination = Join-Path (Join-Path $DestinationRoot $RelativeRoot) $relative
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-        Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+        $destination = [IO.Path]::Combine($target, $relative)
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+        [IO.File]::Copy($file.FullName, $destination, $true)
     }
 }
 
 function Get-InputHashes {
-    param([Parameter(Mandatory = $true)][string] $Root)
+    param([Parameter(Mandatory = $true)][string] $Root, [switch] $Staged)
     $ignoredExtensions = @('.o', '.dep', '.a', '.elf', '.map', '.ps-exe', '.cpe')
     $ignoredGeneratedFiles = @(
+        '.ps1-wrapper.lock',
         'patch-check.log', 'patch-check.stdout.log', 'patch-check.stderr.log',
         'patch-apply.log', 'patch-apply.stdout.log', 'patch-apply.stderr.log',
         'build.log', 'docker.stdout.log', 'docker.stderr.log',
         'retail-memory-check.log', 'retail-memory-check.stdout.log',
         'retail-memory-check.stderr.log', 'manifest.json', 'last-launch.json'
     )
-    $items = @()
-    foreach ($file in Get-ChildItem -LiteralPath $Root -Recurse -File -Force) {
-        if ($file.Name -match '^duckstation(?:[-.].*)?\.(?:log|json)$') { continue }
-        $relative = Get-RelativeInputPath -BasePath $Root -FullPath $file.FullName
-        $segments = $relative -split '[\\/]'
-        if ($segments -contains '.git' -or $segments -contains 'out' -or $file.Name -in $ignoredGeneratedFiles -or $file.Extension -in $ignoredExtensions) { continue }
-        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-        $items += [ordered]@{ path = $relative.Replace('\', '/'); sha256 = $hash }
-    }
-    return $items
+    $base = [IO.DirectoryInfo]::new($Root)
+    $prefix = $base.FullName.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push($base)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        while ($pending.Count) {
+            $folder = $pending.Pop()
+            foreach ($file in $folder.EnumerateFileSystemInfos()) {
+                if ($file.Name -in @('.git','out')) { continue }
+                if ($file -is [IO.DirectoryInfo]) {
+                    if ($Staged -and $folder -eq $base -and $file.Name -cnotin @('generated-core','authored-content','scene-modules')) { continue }
+                    if ($Staged -and $folder.FullName -ceq ($prefix + 'scene-modules')) { continue }
+                    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected input directory link: $($file.FullName)" }
+                    $pending.Push($file)
+                    continue
+                }
+                $relative = $file.FullName.Substring($prefix.Length).Replace('\','/')
+                if ($Staged) {
+                    if ($relative -cnotmatch '^(generated-core/|authored-content/|authored-declarations\.json$|scene-modules/partition-plan\.json$)') { continue }
+                } elseif ($file.Name -match '^duckstation(?:[-.].*)?\.(?:log|json)$' -or
+                          $file.Name -in $ignoredGeneratedFiles -or $file.Extension -in $ignoredExtensions) { continue }
+                $stream = $file.OpenRead()
+                try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $stream.Dispose() }
+                [ordered]@{ path = $relative; sha256 = $hash }
+            }
+        }
+    } finally { $sha.Dispose() }
 }
 
-New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
-if ($Authored -and $env:HELENGINE_MENU_GENERATED_AUDIT_SCRIPT) {
-    & $env:HELENGINE_MENU_GENERATED_AUDIT_SCRIPT -GeneratedCoreRoot $GeneratedCoreRoot
-}
+. (Join-Path $PSScriptRoot 'native-object-cache.ps1')
+$runLease = $cacheLease = $null
 $failureExitCode = 1
 try {
+    $runLease = Enter-Ps1BuildDirectory $runRoot
+    if ($Authored -and $env:HELENGINE_MENU_GENERATED_AUDIT_SCRIPT) {
+        & $env:HELENGINE_MENU_GENERATED_AUDIT_SCRIPT -GeneratedCoreRoot $GeneratedCoreRoot
+    }
     $toolchainLockPath = Join-Path $sourceRoot $toolchainLockRelative
     $toolchainLock = Read-ToolchainLock -Path $toolchainLockPath
     $dockerImage = [string]$toolchainLock.image.reference
@@ -376,7 +416,7 @@ try {
     $cachePathRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($NativeObjectCacheRoot)).TrimEnd('\', '/')
     $NativeObjectCacheRoot = [IO.Path]::GetFullPath($NativeObjectCacheRoot).TrimEnd('\', '/')
     if ($NativeObjectCacheRoot -eq $cachePathRoot) { throw 'NativeObjectCacheRoot cannot be a volume root.' }
-    foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot)) {
+    foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot, $runRoot)) {
         if ([string]::IsNullOrWhiteSpace($inputRoot)) { continue }
         $inputPath = [IO.Path]::GetFullPath($inputRoot).TrimEnd('\', '/')
         $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -384,6 +424,7 @@ try {
             throw "NativeObjectCacheRoot must not overlap source inputs: $inputPath"
         }
     }
+    $cacheLease = Enter-Ps1BuildDirectory $NativeObjectCacheRoot
     $sdkSubmoduleRevisions = [ordered]@{}
     foreach ($submodule in $toolchainLock.sdk.submodules.PSObject.Properties) {
         $submoduleRelative = ([string]$submodule.Name).Replace('/', '\')
@@ -431,8 +472,24 @@ try {
         Copy-Item -LiteralPath $SceneModulePlan -Destination (Join-Path $moduleTask 'partition-plan.json') -Force
     }
 
-    # Product/SDK sources remain in actual read-only mounts. Compiler products
-    # live in one fixed external cache, invalidated only when native flags change.
+    $inputHashes = @(Get-InputHashes -Root $runRoot -Staged)
+    $sourceInputHashes = @(Get-InputHashes -Root $sourceRoot)
+    $generatedInputs = @($inputHashes | Where-Object { $_.path.StartsWith('generated-core/', [StringComparison]::Ordinal) })
+    if ($CoreBoot) {
+        foreach ($inputFile in $generatedInputs) {
+            $origin = [IO.Path]::Combine($GeneratedCoreRoot, $inputFile.path.Substring('generated-core/'.Length))
+            if (![IO.File]::Exists($origin)) { throw "Stale generated file in RunRoot. Use a fresh RunRoot: $($inputFile.path)" }
+        }
+    }
+    # Guard against old timestamps in replaced native checkouts. Generated code
+    # changes are tracked separately using GCC depfiles and the last successful index.
+    # Keep launchers and standalone tests in the source inventory, but never discard
+    # the compiler cache merely because a non-build entry point was edited.
+    $nativeSources = @($sourceInputHashes | Where-Object {
+        $_.path -cmatch '^(src|third_party|linker|scripts)/' -and
+        $_.path -cnotmatch '^scripts/(launch_in_emulator_linux\.py|launch_in_emulator\.ps1|test-[^/]+\.(py|ps1))$'
+    } |
+        ForEach-Object { $_.sha256 + ' ' + $_.path } | Sort-Object)
     $nativeFingerprintInput = @(
         $dockerImage,
         [string]$toolchainLock.sdk.commit,
@@ -446,7 +503,8 @@ try {
         [string][bool]$CpuProfile,
         [string][bool]$sceneModules,
         (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'Makefile') -Algorithm SHA256).Hash.ToLowerInvariant(),
-        $(if ($sceneModules) { (Get-FileHash -LiteralPath $SceneModulePlan -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }),
+        ($nativeSources -join "`n"),
+        $(if ($sceneModules) { Get-Ps1PartitionIdentity (Join-Path $moduleTask 'partition-plan.json') } else { '' }),
         $(if ($sceneModules) { (Get-FileHash -LiteralPath (Join-Path $runRoot 'generated-core/helcpp_config.hpp') -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }),
         $(if ($sceneModules) { (Get-FileHash -LiteralPath (Join-Path $runRoot 'generated-core/runtime/feature_config.hpp') -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }),
         ($SdkDefine -join ' ')
@@ -460,14 +518,22 @@ try {
     }
     $nativeCachePath = Join-Path $NativeObjectCacheRoot 'objects'
     New-Item -ItemType Directory -Force -Path $nativeCachePath | Out-Null
-    . (Join-Path $PSScriptRoot 'native-object-cache.ps1')
     $fingerprintPath = Join-Path $NativeObjectCacheRoot 'native-fingerprint.txt'
-    if (-not (Test-Path -LiteralPath $fingerprintPath) -or [IO.File]::ReadAllText($fingerprintPath) -cne $nativeFingerprint) {
-        Reset-NativeCompilerOutputs -Root $nativeCachePath
-        [IO.File]::WriteAllText($fingerprintPath, $nativeFingerprint)
+    $indexPath = Join-Path $NativeObjectCacheRoot 'generated-inputs.sha256'
+    $warm = [IO.File]::Exists($fingerprintPath) -and [IO.File]::ReadAllText($fingerprintPath) -ceq $nativeFingerprint
+    # Interrupted builds must never advertise a partially updated cache as reusable.
+    [IO.File]::WriteAllText($fingerprintPath, '')
+    $reused = $false
+    $resultPath = Join-Path $NativeObjectCacheRoot 'scene-result.sha256'
+    if ($sceneModules) {
+        $moduleNames = @('helengine_ps1.bin', 'helengine_ps1.cue', 'helengine_ps1.json', 'helengine_ps1.elf', 'helengine_ps1.ps-exe', 'helengine_ps1.map', 'scene-modules-receipt.json')
+        $resultKey = Get-Ps1SceneResultKey $nativeFingerprint $inputHashes (Get-FileHash -LiteralPath $toolchainLockPath -Algorithm SHA256).Hash
     }
-    $inputHashes = @(Get-InputHashes -Root $runRoot | Where-Object { $_.path -ne 'Makefile' -and $_.path -ne 'toolchain.lock.json' })
-    $sourceInputHashes = @(Get-InputHashes -Root $sourceRoot)
+    if (!$warm -or ($CoreBoot -and !(Set-Ps1GeneratedInputTimes $runRoot $generatedInputs $indexPath))) {
+        Reset-NativeCompilerOutputs -Root $nativeCachePath
+    } elseif ($sceneModules) {
+        $reused = Test-Ps1SceneResult $resultPath $resultKey (Join-Path $runRoot 'out') $moduleNames
+    }
     $readOnlyMounts = @()
     foreach ($relative in @('Makefile', 'toolchain.lock.json', 'src', 'scripts', 'linker', 'third_party')) {
         $readOnlyMounts += @('--mount', ('type=bind,source={0},target=/work/{1},readonly' -f (Join-Path $sourceRoot $relative), $relative))
@@ -490,6 +556,7 @@ try {
         'all'
     )
     if ($sceneModules) {
+        if ($env:PS1_BUILD_JOBS) { $containerPrefix += @('--env', 'PS1_BUILD_JOBS') }
         $dockerArgs = $containerPrefix + @(
             $dockerImage, 'python3', '-B', '/work/scripts/build-scene-modules.py',
             '--plan', '/work/scene-modules/partition-plan.json', '--configuration', $Configuration,
@@ -504,25 +571,30 @@ try {
         $dockerUser = '{0}:{1}' -f $nativeUid, $nativeGid
         $dockerArgs = @($dockerArgs[0..1]) + @('--user', $dockerUser) + @($dockerArgs[2..($dockerArgs.Count - 1)])
     }
-    $dockerResult = Invoke-CapturedProcess -FilePath 'docker' -ArgumentList $dockerArgs -WorkingDirectory $runRoot -StdoutPath $dockerStdout -StderrPath $dockerStderr
-    Merge-ProcessLogs -StdoutPath $dockerResult.StdoutPath -StderrPath $dockerResult.StderrPath -CombinedPath $buildLog
-    $dockerExit = $dockerResult.ExitCode
-    if ($dockerExit -ne 0) {
-        $failureExitCode = $dockerExit
-        throw ("Docker build failed with exit code {0}{1}{2}" -f $dockerExit, [Environment]::NewLine, (Get-ProcessFailureDetail -StdoutPath $dockerResult.StdoutPath -StderrPath $dockerResult.StderrPath))
+    if ($reused) {
+        Write-Output 'PS1 native scene cache hit: verified all published artifacts.'
+    } else {
+        $dockerResult = Invoke-CapturedProcess -FilePath 'docker' -ArgumentList $dockerArgs -WorkingDirectory $runRoot -StdoutPath $dockerStdout -StderrPath $dockerStderr
+        Merge-ProcessLogs -StdoutPath $dockerResult.StdoutPath -StderrPath $dockerResult.StderrPath -CombinedPath $buildLog
+        $dockerExit = $dockerResult.ExitCode
+        if ($dockerExit -ne 0) {
+            $failureExitCode = $dockerExit
+            throw ("Docker build failed with exit code {0}{1}{2}" -f $dockerExit, [Environment]::NewLine, (Get-ProcessFailureDetail -StdoutPath $dockerResult.StdoutPath -StderrPath $dockerResult.StderrPath))
+        }
     }
 
     if ($sceneModules) {
         $moduleReceipt = Get-Content -LiteralPath (Join-Path $runRoot 'out\scene-modules-receipt.json') -Raw | ConvertFrom-Json
         if (-not $moduleReceipt.passed) { throw 'Scene-module artifact receipt did not pass.' }
         $moduleArtifactRecords = @()
-        foreach ($name in @('helengine_ps1.bin', 'helengine_ps1.cue', 'helengine_ps1.json', 'helengine_ps1.elf', 'helengine_ps1.ps-exe', 'helengine_ps1.map', 'scene-modules-receipt.json')) {
+        foreach ($name in $moduleNames) {
             $artifact = Join-Path $runRoot ('out\' + $name)
             if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "Expected scene-module artifact is missing: $artifact" }
             $moduleArtifactRecords += [ordered]@{ path = $artifact; sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant(); bytes = (Get-Item -LiteralPath $artifact).Length }
         }
         $moduleManifest = [ordered]@{
             schema = 1; configuration = $Configuration; core_boot = $true; authored = $true; scene_modules = $true
+            reused_verified_artifacts = $reused
             cpu_profile = [bool]$CpuProfile
             entry_point = (Join-Path $runRoot 'out\helengine_ps1.cue')
             scene_module_plan = $SceneModulePlan; scene_module_validation = $moduleReceipt
@@ -534,6 +606,9 @@ try {
         }
         $moduleManifestPath = Join-Path $runRoot 'manifest.json'
         $moduleManifest | ConvertTo-Json -Depth 20 | Out-File -LiteralPath $moduleManifestPath -Encoding utf8
+        $resultLines = @($resultKey) + @($moduleArtifactRecords | ForEach-Object { $_.sha256 + ' ' + [IO.Path]::GetFileName($_.path) })
+        [IO.File]::WriteAllLines($resultPath, [string[]]$resultLines)
+        Complete-Ps1NativeCache $indexPath $generatedInputs $fingerprintPath $nativeFingerprint
         Write-Output $moduleManifestPath
         return
     }
@@ -605,11 +680,15 @@ try {
     }
     $manifestPath = Join-Path $runRoot 'manifest.json'
     $manifest | ConvertTo-Json -Depth 12 | Out-File -LiteralPath $manifestPath -Encoding utf8
+    Complete-Ps1NativeCache $indexPath $generatedInputs $fingerprintPath $nativeFingerprint
     Write-Output (Resolve-Path -LiteralPath $manifestPath).Path
 } catch {
     # Write directly to stderr: Windows PowerShell can replace an explicit
     # `exit <code>` with 1 when a terminating Write-Error is left pending.
     [Console]::Error.WriteLine($_.Exception.Message)
     exit $failureExitCode
+} finally {
+    if ($null -ne $cacheLease) { $cacheLease.Dispose() }
+    if ($null -ne $runLease) { $runLease.Dispose() }
 }
 

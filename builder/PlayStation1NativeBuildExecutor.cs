@@ -31,6 +31,12 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
         }
         string buildRunRoot = ResolveBuildRunRoot(repositoryRoot, generatedCoreCppRootPath, outputRootPath, Environment.GetEnvironmentVariable(BuildRunRootEnvironmentVariableName) ?? string.Empty);
         Directory.CreateDirectory(outputRootPath);
+        // Candidate reports and native-objects are siblings of RunRoot. Keep their
+        // lease through publication, including the gap between the two containers.
+        string parent = Directory.CreateDirectory(Path.GetDirectoryName(buildRunRoot)!).FullName;
+        using FileStream buildLease = Reserve(Path.Combine(parent, ".ps1-executor.lock"));
+        using FileStream sourceLease = Reserve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(generatedCoreCppRootPath)) + ".ps1-input.lock");
+        using FileStream publishLease = Reserve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputRootPath)) + ".ps1-publish.lock");
         PlayStation1CodegenDiagnosticGate.Validate(generatedCoreCppRootPath);
         int omittedBatchSources = PlayStation1UnusedBatch2DPruner.Prune(generatedCoreCppRootPath);
         if (omittedBatchSources != 0) {
@@ -114,6 +120,14 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
         File.WriteAllText(Path.Combine(outputRootPath, "native-build-run-root.txt"), runRoot);
     }
 
+    static FileStream Reserve(string path) {
+        try {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        } catch (IOException ex) {
+            throw new InvalidOperationException("PS1 build location busy or unavailable: " + path, ex);
+        }
+    }
+
     /// <summary>
     /// Resolves the native build directory once. An explicit environment value wins unchanged; otherwise the
     /// build uses one fixed "native" folder beside the output folder, so each platform keeps a single native
@@ -183,17 +197,37 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
             }
         }
         File.WriteAllText(sourcePlanPath, sourcePlan.ToJsonString());
+        // Windows file sharing makes the thousands of repeated GCC header reads expensive.
+        // Keep the original mounts for plans that rely on include roots outside the snapshot.
+        string generatedPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(generatedRoot)) + Path.DirectorySeparatorChar;
+        bool stage = OperatingSystem.IsWindows() && sourcePlan["includePaths"]?.AsArray().Count is null or 0
+            && sourcePlan["candidates"].AsArray().All(unit => Path.GetFullPath(unit["sourcePath"].GetValue<string>())
+                .StartsWith(generatedPrefix, StringComparison.OrdinalIgnoreCase));
+        PlayStation1CandidateArchive archive = stage
+            ? new PlayStation1CandidateArchive(repositoryRoot, generatedRoot, inputMount, relativePlan) : null;
         ProcessStartInfo info = new("docker") {
             WorkingDirectory = repositoryRoot, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = stage,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         List<string> arguments = new() {
-            "run", "--rm", "--mount", "type=bind,source=" + workspace + ",target=/workspace,readonly",
+            "run", "--rm", "--network=none",
             "--mount", "type=bind,source=" + Path.GetFullPath(candidatesRoot) + ",target=/module-candidates"
         };
-        if (inputMount != "/workspace") arguments.AddRange(new[] { "--mount", "type=bind,source=" + inputRoot + ",target=" + inputMount + ",readonly" });
+        if (stage) {
+            info.StandardInputEncoding = new System.Text.UTF8Encoding(false);
+            arguments.AddRange(new[] { "-i", "--tmpfs", "/workspace:rw" });
+            if (inputMount != "/workspace") arguments.AddRange(new[] { "--tmpfs", inputMount + ":rw" });
+        } else {
+            arguments.AddRange(new[] { "--mount", "type=bind,source=" + workspace + ",target=/workspace,readonly" });
+            if (inputMount != "/workspace") arguments.AddRange(new[] { "--mount", "type=bind,source=" + inputRoot + ",target=" + inputMount + ",readonly" });
+        }
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS1_BUILD_JOBS"))) {
+            arguments.AddRange(new[] { "--env", "PS1_BUILD_JOBS" });
+        }
+        arguments.Add("ghcr.io/grumpycoders/pcsx-redux-build@sha256:4f99ff0dd972096280cd6faf27c4255cc2bcf932397f8f9276ee22b6b1a67555");
+        if (stage) arguments.AddRange(new[] { "sh", "-ec", "tar -xf - -C / && test -f /workspace/.ps1-inputs-ready && exec \"$@\"", "ps1-candidates" });
         arguments.AddRange(new[] {
-            "ghcr.io/grumpycoders/pcsx-redux-build@sha256:4f99ff0dd972096280cd6faf27c4255cc2bcf932397f8f9276ee22b6b1a67555",
             "python3", "-B", "/workspace/helengine-ps1/scripts/compile-scene-module-candidates.py",
             "--plan", inputMount + "/" + relativePlan, "--output", "/module-candidates", "--workspace", "/workspace",
             "--path-map", workspace, "/workspace"
@@ -203,7 +237,14 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
         using Process process = Process.Start(info) ?? throw new InvalidOperationException("Could not start the SDK scene-module candidate compiler.");
         Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-        process.WaitForExit();
+        try {
+            if (stage) {
+                using BufferedStream pipe = new(process.StandardInput.BaseStream, 131072);
+                archive.Write(pipe, cancellationToken);
+            }
+        } finally {
+            process.WaitForExit();
+        }
         File.WriteAllText(Path.Combine(candidatesRoot, "candidate-compile.stdout.log"), stdout.GetAwaiter().GetResult());
         File.WriteAllText(Path.Combine(candidatesRoot, "candidate-compile.stderr.log"), stderr.GetAwaiter().GetResult());
         cancellationToken.ThrowIfCancellationRequested();
@@ -214,6 +255,7 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
     }
 
     /// <summary>Prefers PowerShell 7 and falls back to Windows PowerShell when pwsh is not installed.</summary>
+        archive?.Verify(cancellationToken);
     static string ResolvePowerShell() {
         string pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (string directory in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)) {

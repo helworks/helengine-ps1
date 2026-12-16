@@ -3,9 +3,58 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
+
+
+def check_metadata_rounds(command, destination, plan, plan_path):
+    """Exercise the provisional, measured and signed tables without relying on sleep."""
+    header = destination / "ps1_scene_module_metadata.hpp"
+    source = destination / "ps1_scene_module_metadata.cpp"
+    receipt = destination / "metadata-receipt.json"
+    outputs = (header, source, receipt)
+    original_header = header.read_bytes()
+
+    def verify(invocation, changed):
+        for path in outputs:
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+        before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in outputs}
+        subprocess.run(invocation, check=True, capture_output=True)
+        for path, (stamp, data) in before.items():
+            assert (path.stat().st_mtime_ns != stamp) == (path in changed), path
+            assert (path.read_bytes() != data) == (path in changed), path
+        assert header.read_bytes() == original_header
+
+    declarations = [*command[:3], "--declarations-only", "--output", str(destination)]
+    verify(declarations, set())
+    verify(command, set())
+    slot = dict(index=0, loadAddress=0x80010000, capacityBytes=4)
+    plan["slots"] = [slot]
+    plan["modules"] = [dict(moduleId="demo", slot=0, dependencyModuleIds=[])]
+    plan["scenes"][0]["requiredCodeModuleIds"] = ["demo"]
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    verify(command, {source, receipt})
+    provisional = source.read_bytes()
+    slot.update(loadAddress=0x80040000, capacityBytes=4096)
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    verify(command, {source})
+    assert source.read_bytes() != provisional
+    verify(command, set())
+    module = dict(numericPolicy=plan["numericPolicy"], loadAddress=slot["loadAddress"],
+                  arenaBytes=4096, fileBytes=2048, residentBuildId="ab"*32, fileSha256="cd"*32)
+    module_path = destination.parent / "MOD00000.json"
+    module_path.write_text(json.dumps(module), encoding="utf-8")
+    final = [*command, "--module-receipts", str(destination.parent)]
+    verify(final, {source, receipt})
+    assert json.loads(receipt.read_bytes())["placeholderModuleDigests"] is False
+    verify(final, set())
+    module["fileSha256"] = "ef"*32
+    module_path.write_text(json.dumps(module), encoding="utf-8")
+    verify(final, {source})
+    header.write_bytes(b"stale")
+    verify(declarations, {header})
 
 
 def main():
@@ -84,13 +133,15 @@ def main():
     cpp = (destination / "ps1_scene_module_metadata.cpp").read_text(encoding="utf-8")
     assert 'SceneAssets0[] = {0,1}' in cpp
     assert '"menu",SceneAssets0,2' in cpp
+    check_metadata_rounds(command, destination, plan, plan_path)
     snapshot = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in destination.iterdir()}
     plan["assets"][0]["sha256"] = "00" * 32
     plan_path.write_text(json.dumps(plan), encoding="utf-8")
     rejected = subprocess.run(command, capture_output=True, text=True)
     assert rejected.returncode != 0
     assert snapshot == {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in destination.iterdir()}
-    (args.output / "receipt.json").write_text(json.dumps({"passed": True, "checks": 7,
+    (args.output / "receipt.json").write_text(json.dumps({"passed": True, "checks": 10,
+        "stableMetadataTimestamps": True, "changedTablesRewritten": True, "headerRepair": True,
         "featureOnlyChangeAltersResidentBuildId": True, "unchangedInputsKeepResidentBuildId": True,
         "missingFeatureConfigurationRejected": True,
         "pythonSyntax": True, "persistentUnion": True, "realArchiveRanges": True,

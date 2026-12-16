@@ -4,6 +4,26 @@ namespace helengine.ps1.platformbuilder.tests;
 
 /// <summary>Exercises the native executor's fixed-directory handoff through a real child PowerShell wrapper without invoking the SDK.</summary>
 public sealed class PlayStation1NativeBuildRunRootTests {
+    [Theory]
+    [InlineData("out/.ps1-executor.lock")]
+    [InlineData("generated.ps1-input.lock")]
+    [InlineData("out/package.ps1-publish.lock")]
+    public void Busy_build_rejected_before_wrapper_and_reusable_after_release(string location) {
+        string root = CreateFixture("lease-" + Guid.NewGuid().ToString("N"));
+        try {
+            string output = Path.Combine(root, "out", "package");
+            Directory.CreateDirectory(output);
+            using (File.Open(Path.Combine(root, location), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
+                var error = Assert.Throws<InvalidOperationException>(() => RunExecutor(root, null, output));
+                Assert.Contains("busy or unavailable", error.Message);
+                Assert.False(File.Exists(Path.Combine(root, "out", "native", "manifest.json")));
+            }
+            Assert.Equal(Path.GetFullPath(Path.Combine(root, "out", "native")), RunExecutor(root, null, output));
+        } finally {
+            DeleteFixture(root);
+        }
+    }
+
     /// <summary>Monolith builds without the environment variable bind the fixed native folder beside the output folder.</summary>
     [Fact]
     public void Monolith_without_env_passes_sibling_native_run_root() {

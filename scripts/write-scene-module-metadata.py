@@ -3,11 +3,19 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import struct
 
 
 DECLARATION_HEADER = '#pragma once\n#include "platform/ps1/modules/Ps1SceneModuleMetadata.hpp"\n'
+
+
+def write_if_changed(path, text):
+    """Preserve native dependency timestamps and the old write_text newline convention."""
+    data = text.replace("\n", os.linesep).encode("utf-8")
+    if not path.exists() or path.read_bytes() != data:
+        path.write_bytes(data)
 
 
 def cstring(value):
@@ -51,7 +59,7 @@ def main():
     args=parser.parse_args()
     if args.declarations_only:
         args.output.mkdir(parents=True,exist_ok=True)
-        (args.output/"ps1_scene_module_metadata.hpp").write_text(DECLARATION_HEADER,encoding="utf-8")
+        write_if_changed(args.output/"ps1_scene_module_metadata.hpp", DECLARATION_HEADER)
         return
     if args.plan is None or args.archive is None or args.cache_budget_bytes is None:
         parser.error("Table emission requires --plan, --archive and --cache-budget-bytes")
@@ -129,14 +137,13 @@ def main():
         for i,value in enumerate(dependencies): cpp.append('(*deps'+str(index)+')['+str(i)+']='+cstring(value)+';')
         cpp.append('(*entries)['+str(index)+']=Ps1CreateDiscModuleEntry('+cstring(module["moduleId"])+',deps'+str(index)+');')
     cpp.append('return Ps1CreateDiscModuleManifest(entries); }\n} // namespace helengine::ps1')
-    header=DECLARATION_HEADER
     args.output.mkdir(parents=True,exist_ok=True)
-    (args.output/"ps1_scene_module_metadata.hpp").write_text(header,encoding="utf-8")
-    (args.output/"ps1_scene_module_metadata.cpp").write_text("\n".join(cpp)+"\n",encoding="utf-8")
-    (args.output/"metadata-receipt.json").write_text(json.dumps({"numericPolicy":plan["numericPolicy"],"schemaVersion":1,"moduleCount":len(modules),
+    write_if_changed(args.output/"ps1_scene_module_metadata.hpp", DECLARATION_HEADER)
+    write_if_changed(args.output/"ps1_scene_module_metadata.cpp", "\n".join(cpp)+"\n")
+    write_if_changed(args.output/"metadata-receipt.json", json.dumps({"numericPolicy":plan["numericPolicy"],"schemaVersion":1,"moduleCount":len(modules),
         "sceneCount":len(plan["scenes"]),"assetCount":len(names),"archiveBytes":len(image),
         "archiveSha256":hashlib.sha256(image).hexdigest(),"cacheBudgetBytes":args.cache_budget_bytes,
-        "placeholderModuleDigests":args.module_receipts is None},indent=2)+"\n",encoding="utf-8")
+        "placeholderModuleDigests":args.module_receipts is None},indent=2)+"\n")
 
 
 if __name__ == "__main__":

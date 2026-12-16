@@ -3,9 +3,52 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
-import subprocess
+
+spec = importlib.util.spec_from_file_location("scene_module_native_kernel",
+                                             pathlib.Path(__file__).with_name("scene_module_native_kernel.py"))
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+
+
+def compile_overlays(modules, objects, flags, jobs, log_path, compiler="mipsel-none-elf-g++", nm="mipsel-none-elf-nm"):
+    """Compile unique module/source pairs, then merge definitions in original plan order."""
+    commands, queries, owners = [], [], []
+    paths = set()
+    for module in modules:
+        module_id = module["moduleId"]
+        module["objects"] = []
+        for value in sorted(set(module["sourcePaths"] + [module["registrationSourcePath"]])):
+            identity = hashlib.sha256((module_id + "\0" + value).encode()).hexdigest()[:24]
+            obj = objects / (identity + ".o")
+            if obj in paths:
+                raise ValueError("Duplicate overlay object")
+            paths.add(obj)
+            commands.append([compiler, *flags, "-DHELENGINE_CODE_MODULE_ID=" + json.dumps(module_id),
+                             "-c", value, "-o", obj])
+            queries.extend([[nm, "-g", "--defined-only", obj], [nm, "-u", obj]])
+            owners.append(module_id)
+            module["objects"].append(str(obj))
+    helper.command_batch(commands, jobs, log_path)
+    symbols = iter(helper.command_batch(queries, jobs, log_path))
+    definitions = {module["moduleId"]: set() for module in modules}
+    imports = set()
+    for owner in owners:
+        definitions[owner].update(line.split()[-1] for line in next(symbols).splitlines() if line.split())
+        imports.update(line.split()[-1] for line in next(symbols).splitlines() if line.split())
+    return definitions, imports.difference(*definitions.values())
+
+
+def resident_command(args, resident_imports):
+    # A single GNU make jobserver covers the recursive PSYQo SDK invocation.
+    import_flags = " ".join("-Wl,-u," + value for value in sorted(resident_imports))
+    # Native MinGW make 4.4.1 rejects its own recursive output-sync mutex.
+    sync = [] if os.name == "nt" else ["--output-sync=target"]
+    return ["make", "-j" + str(args.jobs), *sync, "BUILD=" + args.configuration,
+            "CORE_BOOT=1", "AUTHORED=1", "SCENE_MODULES=1", "CPU_PROFILE=" + str(int(args.cpu_profile)),
+            "PS1_MODULE_IMPORT_FLAGS=" + import_flags, "SDK_DEFINES=" + args.sdk_defines, "all"]
 
 
 def runtime_config_hashes(generated):
@@ -41,27 +84,13 @@ def module_gc_link_flags(module_id, modules, definitions):
             *["-Wl,-u," + symbol for symbol in sorted(roots)]]
 
 
-def module_arena_layout(resident_bss_end, slots):
-    """Reserve aligned physical slots only when the resident actually loads overlays."""
-    if not slots:
-        return {"arenaEnd": resident_bss_end,
-                "linkerScript": "/* No overlay modules: retain the SDK's unpadded resident heap boundary. */\n"}
-    address = (resident_bss_end + 2047) & ~2047
-    script = "SECTIONS { .ps1_module_arenas " + hex(address) + " (NOLOAD) : {\n"
-    for index in sorted(slots):
-        slots[index]["loadAddress"] = address
-        capacity = slots[index]["capacityBytes"]
-        script += "__ps1_module_slot_" + str(index) + " = .; . += " + str(capacity) + ";\n"
-        address += capacity
-    script += "} } INSERT AFTER .sbss;\n__heap_base = ADDR(.ps1_module_arenas) + SIZEOF(.ps1_module_arenas);\n__heap_start = __heap_base;\n"
-    return {"arenaEnd": address, "linkerScript": script}
+NO_ARENAS = "/* No overlay modules: retain the SDK's unpadded resident heap boundary. */\n"
 
 
 def module_arena_layout(resident_bss_end, slots):
     """Reserve aligned physical slots only when the resident actually loads overlays."""
     if not slots:
-        return {"arenaEnd": resident_bss_end,
-                "linkerScript": "/* No overlay modules: retain the SDK's unpadded resident heap boundary. */\n"}
+        return {"arenaEnd": resident_bss_end, "linkerScript": NO_ARENAS}
     address = (resident_bss_end + 2047) & ~2047
     script = "SECTIONS { .ps1_module_arenas " + hex(address) + " (NOLOAD) : {\n"
     for index in sorted(slots):
@@ -80,10 +109,18 @@ def main():
     parser.add_argument("--sdk-defines", default="")
     parser.add_argument("--cpu-profile", action="store_true")
     parser.add_argument("--runtime-heap-reserve-bytes", type=int, default=65536)
+    parser.add_argument("--jobs", type=int, default=os.environ.get("PS1_BUILD_JOBS", "4"))
     args = parser.parse_args()
     if args.cpu_profile and args.configuration != "Release":
         parser.error("--cpu-profile requires Release configuration")
     root = pathlib.Path.cwd().resolve()
+    args.jobs = helper.job_budget(args.jobs)
+    cache = pathlib.Path(os.environ.get("NATIVE_OBJECT_ROOT", "/work/native-objects"))
+    with helper.exclusive_outputs(root / "scene-modules", cache):
+        build(args, root)
+
+
+def build(args, root):
     generated = root / "generated-core"
     config_hashes = runtime_config_hashes(generated)
     task = root / "scene-modules"
@@ -150,15 +187,10 @@ def main():
     conservative_record_bytes = len(plan["assets"]) * 32
     cache_budget = max(cache_budget, maximum_asset_bytes + conservative_record_bytes + 2048)
     log_path = task / "build-scene-modules.log"
-    log = []
+    log_path.write_text("", encoding="utf-8")
 
     def run(command):
-        result = subprocess.run([str(value) for value in command], capture_output=True, text=True)
-        log.append(json.dumps([str(value) for value in command]) + "\n" + result.stdout + result.stderr)
-        log_path.write_text("\n".join(log), encoding="utf-8")
-        if result.returncode:
-            raise RuntimeError("Native scene-module command failed: " + str(command[0]))
-        return result.stdout
+        return helper.command_batch([command], 1, log_path)[0]
 
     def load_script(name):
         spec = importlib.util.spec_from_file_location(name.replace("-", "_"), root / "scripts" / (name + ".py"))
@@ -192,18 +224,17 @@ def main():
         # Linker metadata/arena scripts are inputs even when make's object timestamps did not change.
         for extension in ("elf", "ps-exe", "map"):
             (pending / ("helengine_ps1." + extension)).unlink(missing_ok=True)
-        import_flags = " ".join("-Wl,-u," + value for value in sorted(resident_imports))
-        run(["make", "BUILD=" + args.configuration, "CORE_BOOT=1", "AUTHORED=1", "SCENE_MODULES=1",
-             "CPU_PROFILE=" + str(int(args.cpu_profile)),
-             "PS1_MODULE_IMPORT_FLAGS=" + import_flags,
-             "SDK_DEFINES=" + args.sdk_defines, "all"])
+        run(resident_command(args, resident_imports))
         elf = pending / "helengine_ps1.elf"
         return elf, packer.read_symbols("mipsel-none-elf-nm", elf)
 
     # Metadata has invariant field count/types. Provisional scalar values never execute.
     for slot in slots.values():
         slot.update(loadAddress=0x80010000, capacityBytes=4)
-    (task / "arenas.ld").write_text("/* Preliminary link measures resident BSS only. */\n", encoding="utf-8")
+    # Exact slot coverage was verified above. With no overlays, both the linker
+    # script and final metadata are known before measuring the resident.
+    initial_script = "/* Preliminary link measures resident BSS only. */\n" if slots else NO_ARENAS
+    (task / "arenas.ld").write_text(initial_script, encoding="utf-8")
     flags = ["-std=c++20", "-march=mips1", "-mabi=32", "-EL", "-fno-pic", "-mno-shared", "-mlong-calls",
              "-mno-abicalls", "-mfp32", "-mno-llsc", "-msoft-float", "-fno-stack-protector", "-nostdlib",
              "-ffreestanding", "-ffunction-sections", "-fdata-sections", "-mno-gpopt", "-fno-builtin",
@@ -216,30 +247,11 @@ def main():
     flags += ["-D" + value for value in args.sdk_defines.split()]
     linked = {}
     compiling = set()
-    for module in plan["modules"]:
-        unit_sources = sorted(set(module["sourcePaths"] + [module["registrationSourcePath"]]))
-        module["objects"] = []
-        for value in unit_sources:
-            identity = hashlib.sha256((module["moduleId"] + "\0" + value).encode()).hexdigest()[:24]
-            obj = objects / (identity + ".o")
-            run(["mipsel-none-elf-g++", *flags, "-DHELENGINE_CODE_MODULE_ID=" + json.dumps(module["moduleId"]),
-                 "-c", value, "-o", obj])
-            module["objects"].append(str(obj))
     # Registration units are emitted after the candidate symbol plan. Include their actual
     # imports before resident GC so registry/teardown and SDK exports survive --just-symbols.
-    overlay_definitions = set()
-    overlay_imports = set()
-    module_definitions = {}
-    for module in plan["modules"]:
-        definitions = module_definitions[module["moduleId"]] = set()
-        for obj in module["objects"]:
-            definitions.update(line.split()[-1] for line in
-                run(["mipsel-none-elf-nm", "-g", "--defined-only", obj]).splitlines() if line.split())
-            overlay_imports.update(line.split()[-1] for line in
-                run(["mipsel-none-elf-nm", "-u", obj]).splitlines() if line.split())
-        overlay_definitions.update(definitions)
-    resident_imports.update(overlay_imports - overlay_definitions)
-    metadata()
+    module_definitions, external = compile_overlays(plan["modules"], objects, flags, args.jobs, log_path)
+    resident_imports.update(external)
+    metadata(final=not slots)
     resident_elf, resident_symbols = make_resident()
     by_id = {module["moduleId"]: module for module in plan["modules"]}
 
@@ -308,9 +320,10 @@ def main():
     (task / "memory-measurement-receipt.json").write_text(json.dumps(measurement, indent=2) + "\n", encoding="utf-8")
     if not ram_fits:
         raise ValueError("Measured resident + overlay arenas + scene cache + runtime heap reserve exceed retail RAM")
-    (task / "arenas.ld").write_text(arena_layout["linkerScript"], encoding="utf-8")
-    metadata()
-    resident_elf, resident_symbols = make_resident()
+    if slots:
+        (task / "arenas.ld").write_text(arena_layout["linkerScript"], encoding="utf-8")
+        metadata()
+        resident_elf, resident_symbols = make_resident()
     if any(resident_symbols[name] != address for name in ("__bss_end", "__heap_base", "__heap_start")):
         raise ValueError("Resident heap/BSS boundary differs from the measured overlay arena end")
     imported_names = sorted(resident_imports & resident_symbols.keys())
@@ -323,8 +336,11 @@ def main():
         receipt = packer.package(elf, modules_out / ("MOD" + str(index).zfill(5) + ".BIN"), build_id,
                                  slots[module["slot"]]["capacityBytes"], "mipsel-none-elf-nm", "mipsel-none-elf-objcopy", plan["numericPolicy"])
         (modules_out / ("MOD" + str(index).zfill(5) + ".json")).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    metadata(True)
-    _, final_symbols = make_resident()
+    if slots:
+        metadata(True)
+        _, final_symbols = make_resident()
+    else:
+        final_symbols = resident_symbols
     if any(final_symbols.get(name) != address for name, address in abi.items()) or final_symbols["__heap_start"] != resident_symbols["__heap_start"]:
         raise ValueError("Final resident ABI moved after module digest publication")
     run(["python3", "-B", root / "scripts/check-retail-memory.py", "--elf", resident_elf,
