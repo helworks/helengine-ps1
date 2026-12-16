@@ -57,6 +57,12 @@ inline bool Finite(float value) {
     return (FloatBits(value) & 0x7fffffffu) < 0x7f800000u;
 }
 
+// With Y and Z zero the projected right axis is exactly (1, 0).
+// Invalid X or W still need the full calculation to propagate the NaN.
+inline bool UnrotatedScreenAxis(float x, float y, float z, float w) {
+    return ((FloatBits(y) | FloatBits(z)) & 0x7fffffffu) == 0 && Finite(x) && Finite(w);
+}
+
 // For |value| < 2^23 keep one fractional bit, then round the magnitude.
 // The predecessor of 0.5f is the one extra case where adding 0.5f in
 // binary32 rounds to 1.0f. Preserve the previous result on both sides.
@@ -196,8 +202,12 @@ inline bool TrySplitGpuSafeSpriteQuad(const Ps1UiVertex (&input)[4],
         if (vertex.y > maxY) maxY = vertex.y;
     }
     const int spanX = maxX - minX, spanY = maxY - minY;
-    const int divisions = spanX <= 1023 && spanY <= 511 ? 1 :
-                          spanX <= 2044 && spanY <= 1020 ? 2 : 4;
+    if (spanX <= 1023 && spanY <= 511) {
+        for (unsigned i = 0; i < 4; ++i) output[0][i] = input[i];
+        count = 1;
+        return true;
+    }
+    const int divisions = spanX <= 2044 && spanY <= 1020 ? 2 : 4;
     const auto interpolate = [&](int x, int y) {
         const int weights[4] = {(divisions-x)*(divisions-y), x*(divisions-y), (divisions-x)*y, x*y};
         const int denominator = divisions * divisions;

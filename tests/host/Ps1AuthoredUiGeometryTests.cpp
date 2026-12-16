@@ -259,7 +259,30 @@ static void TestScreenRounding() {
     }
 }
 
+static void TestScreenFastPaths() {
+    using ui_geometry_detail::UnrotatedScreenAxis;
+    assert(UnrotatedScreenAxis(0, 0, 0, 1));
+    assert(UnrotatedScreenAxis(1, -0.0f, 0, 0));
+    assert(!UnrotatedScreenAxis(0, 0, std::nextafter(0.f, 1.f), 1));
+    assert(!UnrotatedScreenAxis(0, .5f, 0, .5f));
+    assert(!UnrotatedScreenAxis(INFINITY, 0, 0, 1));
+    assert(!UnrotatedScreenAxis(0, 0, 0, NAN));
+
+    Ps1UiVertex corners[4]{{-512, -256, 255, 255}, {511, -256, 0, 255},
+                            {-512, 255, 255, 0}, {511, 255, 0, 0}};
+    Ps1UiVertex split[16][4];
+    std::uint16_t count = 0;
+    assert(TrySplitGpuSafeSpriteQuad(corners, split, count) && count == 1);
+    assert(__builtin_memcmp(corners, split[0], sizeof(corners)) == 0);
+    corners[1].x = corners[3].x = 512;
+    assert(TrySplitGpuSafeSpriteQuad(corners, split, count) && count == 4);
+    corners[1].x = corners[3].x = 511;
+    corners[2].y = corners[3].y = 256;
+    assert(TrySplitGpuSafeSpriteQuad(corners, split, count) && count == 4);
+}
+
 int main() {
+    TestScreenFastPaths();
     TestScreenRounding();
     TestMultilinePacketUpdates();
     TestRetainedRectangles();

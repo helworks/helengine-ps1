@@ -142,14 +142,21 @@ std::uint16_t PackPaletteEntry(std::uint8_t red, std::uint8_t green, std::uint8_
 bool TryScreenTransform(const ::float3& worldPosition, const ::float3& worldScale,
                         const ::float4& orientation, Ps1UiPoint& position,
                         Ps1UiPoint& scale, float& rotation) {
-    const float rightX = static_cast<float>(1.0f - 2.0f * (orientation.Y * orientation.Y + orientation.Z * orientation.Z));
-    const float rightY = static_cast<float>(2.0f * (orientation.X * orientation.Y + orientation.W * orientation.Z));
     position = {worldPosition.X.ToSingle(), worldPosition.Y.ToSingle()};
     scale = {worldScale.X.ToSingle(), worldScale.Y.ToSingle()};
+    if (!ui_geometry_detail::Finite(position.x) || !ui_geometry_detail::Finite(position.y) ||
+        !ui_geometry_detail::Finite(scale.x) || !ui_geometry_detail::Finite(scale.y)) return false;
+#if HE_CPP_REAL_STORAGE_BITS == 32
+    if (ui_geometry_detail::UnrotatedScreenAxis(orientation.X.ToSingle(), orientation.Y.ToSingle(),
+                                                orientation.Z.ToSingle(), orientation.W.ToSingle())) {
+        rotation = 0.0f;
+        return true;
+    }
+#endif
+    const float rightX = static_cast<float>(1.0f - 2.0f * (orientation.Y * orientation.Y + orientation.Z * orientation.Z));
+    const float rightY = static_cast<float>(2.0f * (orientation.X * orientation.Y + orientation.W * orientation.Z));
     rotation = rightX == 1.0f && rightY == 0.0f ? 0.0f : ui_geometry_detail::Atan2(rightY, rightX);
-    return ui_geometry_detail::Finite(position.x) && ui_geometry_detail::Finite(position.y) &&
-           ui_geometry_detail::Finite(scale.x) && ui_geometry_detail::Finite(scale.y) &&
-           ui_geometry_detail::Finite(rotation);
+    return ui_geometry_detail::Finite(rotation);
 }
 
 bool TryScreenTransform(::Entity* entity, Ps1UiPoint& position, Ps1UiPoint& scale, float& rotation) {
@@ -979,11 +986,11 @@ void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
     TryColor(tint, true, modulation);
     PendingUiDrawable pending{};
     pending.Kind = PendingKind::Sprite;
-    for (unsigned i = 0; i < 4; ++i) pending.Vertices[i] = vertices[i];
     pending.Texture = texture;
     pending.Color = modulation;
     TryMapAlphaToBlend(tint.W, pending.SemiTransparent);
-    Ps1UiVertex safeQuads[16][4]{};
+    // Only the prefix filled by TrySplitGpuSafeSpriteQuad is submitted.
+    Ps1UiVertex safeQuads[16][4];
     std::uint16_t safeCount = 0;
     if (!TrySplitGpuSafeSpriteQuad(vertices, safeQuads, safeCount)) {
         Reject("PS1_UI_SPRITE_GPU_EXTENT_REJECTED");
