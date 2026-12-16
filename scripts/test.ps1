@@ -117,6 +117,7 @@ Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1AuthoredProjectionT
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1AuthoredLightingTests.cpp') -Destination (Join-Path $runRoot 'tests\host\Ps1AuthoredLightingTests.cpp')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1AuthoredUiGeometryTests.cpp') -Destination (Join-Path $runRoot 'tests\host\Ps1AuthoredUiGeometryTests.cpp')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1GamepadButtonMappingTests.cpp') -Destination (Join-Path $runRoot 'tests\host\Ps1GamepadButtonMappingTests.cpp')
+Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1DualShockTests.cpp') -Destination (Join-Path $runRoot 'tests\host\Ps1DualShockTests.cpp')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\Ps1EmbeddedAssetStreamTests.cpp') -Destination (Join-Path $runRoot 'tests\host\Ps1EmbeddedAssetStreamTests.cpp')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\stream-config') -Destination (Join-Path $runRoot 'tests\host\stream-config') -Recurse
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'tests\host\test_embed_authored_assets.py') -Destination (Join-Path $runRoot 'tests\host\test_embed_authored_assets.py')
@@ -138,6 +139,8 @@ $uiGeometryCompileLog = Join-Path $runRoot 'ui-geometry-cpp-compile.log'
 $uiGeometryRunLog = Join-Path $runRoot 'ui-geometry-cpp-run.log'
 $gamepadMappingCompileLog = Join-Path $runRoot 'gamepad-mapping-cpp-compile.log'
 $gamepadMappingRunLog = Join-Path $runRoot 'gamepad-mapping-cpp-run.log'
+$dualShockCompileLog = Join-Path $runRoot 'dualshock-cpp-compile.log'
+$dualShockRunLog = Join-Path $runRoot 'dualshock-cpp-run.log'
 $sharedPtrCompileLog = Join-Path $runRoot 'shared-ptr-cpp-compile.log'
 $sharedPtrRunLog = Join-Path $runRoot 'shared-ptr-cpp-run.log'
 $ps1HashCompileLog = Join-Path $runRoot 'ps1-hash-cpp-compile.log'
@@ -172,6 +175,10 @@ $gamepadMappingCompileStdout = Join-Path $runRoot 'gamepad-mapping-cpp-compile.s
 $gamepadMappingCompileStderr = Join-Path $runRoot 'gamepad-mapping-cpp-compile.stderr.log'
 $gamepadMappingRunStdout = Join-Path $runRoot 'gamepad-mapping-cpp-run.stdout.log'
 $gamepadMappingRunStderr = Join-Path $runRoot 'gamepad-mapping-cpp-run.stderr.log'
+$dualShockCompileStdout = Join-Path $runRoot 'dualshock-cpp-compile.stdout.log'
+$dualShockCompileStderr = Join-Path $runRoot 'dualshock-cpp-compile.stderr.log'
+$dualShockRunStdout = Join-Path $runRoot 'dualshock-cpp-run.stdout.log'
+$dualShockRunStderr = Join-Path $runRoot 'dualshock-cpp-run.stderr.log'
 $sharedPtrCompileStdout = Join-Path $runRoot 'shared-ptr-cpp-compile.stdout.log'
 $sharedPtrCompileStderr = Join-Path $runRoot 'shared-ptr-cpp-compile.stderr.log'
 $sharedPtrRunStdout = Join-Path $runRoot 'shared-ptr-cpp-run.stdout.log'
@@ -280,6 +287,29 @@ $gamepadMappingRunResult = Invoke-CapturedProcess -FilePath 'docker.exe' -Argume
 Merge-ProcessLogs -StdoutPath $gamepadMappingRunResult.StdoutPath -StderrPath $gamepadMappingRunResult.StderrPath -CombinedPath $gamepadMappingRunLog
 Add-ExitMarker -LogPath $gamepadMappingRunLog -Name 'GAMEPAD_MAPPING_CPP_RUN' -ExitCode $gamepadMappingRunResult.ExitCode
 if ($gamepadMappingRunResult.ExitCode -ne 0) { throw ("PS1 gamepad mapping tests failed with exit code {0}{1}{2}" -f $gamepadMappingRunResult.ExitCode, [Environment]::NewLine, (Get-ProcessFailureDetail -StdoutPath $gamepadMappingRunStdout -StderrPath $gamepadMappingRunStderr)) }
+$dualShockCompileArgs = @(
+    'run', '--rm',
+    '--mount', "type=bind,source=$runRoot,target=/work",
+    '--workdir', '/work',
+    $dockerImage,
+    'g++', '-std=c++20', '-Wall', '-Wextra', '-Isrc',
+    '/work/tests/host/Ps1DualShockTests.cpp', '-o', '/work/ps1_dualshock_tests'
+)
+$dualShockCompileResult = Invoke-CapturedProcess -FilePath 'docker.exe' -ArgumentList $dualShockCompileArgs -WorkingDirectory $runRoot -StdoutPath $dualShockCompileStdout -StderrPath $dualShockCompileStderr
+Merge-ProcessLogs -StdoutPath $dualShockCompileResult.StdoutPath -StderrPath $dualShockCompileResult.StderrPath -CombinedPath $dualShockCompileLog
+Add-ExitMarker -LogPath $dualShockCompileLog -Name 'DUALSHOCK_CPP_COMPILE' -ExitCode $dualShockCompileResult.ExitCode
+if ($dualShockCompileResult.ExitCode -ne 0) { throw ("PS1 DualShock compile failed with exit code {0}{1}{2}" -f $dualShockCompileResult.ExitCode, [Environment]::NewLine, (Get-ProcessFailureDetail -StdoutPath $dualShockCompileStdout -StderrPath $dualShockCompileStderr)) }
+$dualShockRunArgs = @(
+    'run', '--rm',
+    '--mount', "type=bind,source=$runRoot,target=/work",
+    '--workdir', '/work',
+    $dockerImage,
+    '/work/ps1_dualshock_tests'
+)
+$dualShockRunResult = Invoke-CapturedProcess -FilePath 'docker.exe' -ArgumentList $dualShockRunArgs -WorkingDirectory $runRoot -StdoutPath $dualShockRunStdout -StderrPath $dualShockRunStderr
+Merge-ProcessLogs -StdoutPath $dualShockRunResult.StdoutPath -StderrPath $dualShockRunResult.StderrPath -CombinedPath $dualShockRunLog
+Add-ExitMarker -LogPath $dualShockRunLog -Name 'DUALSHOCK_CPP_RUN' -ExitCode $dualShockRunResult.ExitCode
+if ($dualShockRunResult.ExitCode -ne 0) { throw ("PS1 DualShock tests failed with exit code {0}{1}{2}" -f $dualShockRunResult.ExitCode, [Environment]::NewLine, (Get-ProcessFailureDetail -StdoutPath $dualShockRunStdout -StderrPath $dualShockRunStderr)) }
 
 $policyCompileArgs = @(
     'run', '--rm',
@@ -558,6 +588,8 @@ $summary = [ordered]@{
     cpu_profile_window_cpp_run = $cpuProfileWindowRunLog
     gamepad_mapping_cpp_compile = $gamepadMappingCompileLog
     gamepad_mapping_cpp_run = $gamepadMappingRunLog
+    dualshock_cpp_compile = $dualShockCompileLog
+    dualshock_cpp_run = $dualShockRunLog
     embedded_archive_cpp_compile = $archiveCompileLog
     embedded_archive_cpp_run = $archiveRunLog
     authored_projection_cpp_compile = $projectionCompileLog
@@ -584,6 +616,8 @@ $summary = [ordered]@{
         cpu_profile_window_cpp_run = $cpuProfileWindowRunResult.ExitCode
         gamepad_mapping_cpp_compile = $gamepadMappingCompileResult.ExitCode
         gamepad_mapping_cpp_run = $gamepadMappingRunResult.ExitCode
+        dualshock_cpp_compile = $dualShockCompileResult.ExitCode
+        dualshock_cpp_run = $dualShockRunResult.ExitCode
         embedded_archive_cpp_compile = $archiveCompileResult.ExitCode
         embedded_archive_cpp_run = $archiveRunResult.ExitCode
         authored_projection_cpp_compile = $projectionCompileResult.ExitCode
@@ -600,6 +634,10 @@ $summary = [ordered]@{
         gamepad_mapping_cpp_compile_stderr = $gamepadMappingCompileStderr
         gamepad_mapping_cpp_run_stdout = $gamepadMappingRunStdout
         gamepad_mapping_cpp_run_stderr = $gamepadMappingRunStderr
+        dualshock_cpp_compile_stdout = $dualShockCompileStdout
+        dualshock_cpp_compile_stderr = $dualShockCompileStderr
+        dualshock_cpp_run_stdout = $dualShockRunStdout
+        dualshock_cpp_run_stderr = $dualShockRunStderr
         host_cpp_compile_stdout = $compileStdout
         host_cpp_compile_stderr = $compileStderr
         host_cpp_run_stdout = $runStdout

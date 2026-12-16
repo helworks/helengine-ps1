@@ -122,9 +122,13 @@ bool Ps1DiscStream::Read(void* destination, unsigned bytes) {
     if (first != bytes) {
         memcpy(static_cast<std::uint8_t*>(destination) + first, Buffer, bytes - first);
     }
-    psyqo::Kernel::dmaReleaseBarrier();
-    Consumed = consumed + bytes;
+    PublishRead(consumed + bytes);
     return true;
+}
+
+void Ps1DiscStream::PublishRead(unsigned next) {
+    psyqo::Kernel::dmaReleaseBarrier();
+    Consumed = next;
 }
 
 bool Ps1DiscStream::Closed() const {

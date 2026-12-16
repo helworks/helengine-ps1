@@ -56,9 +56,10 @@ class Ps1FramePages final {
     unsigned Capacity() const { return m_count == MaxPages ? Limit : m_count * Width; }
 
     bool Ensure(unsigned index, unsigned& reserved, unsigned remaining) {
+        if (index >= Limit) return false;
         const unsigned page = index / Width;
         if (page < m_count) return true;
-        if (page != m_count || index >= Limit || remaining < Charge) return false;
+        if (page != m_count || remaining < Charge) return false;
         void* memory = psyqo_malloc(sizeof(Page));
         if (!memory) return false;
         m_pages[m_count++] = new (memory) Page();
@@ -104,4 +105,45 @@ class Ps1FramePages final {
     }
 };
 
+/// A command list with a predictable base in caller-owned memory. Keep one
+/// per parity. Reserve sequentially and call Begin once before reusing that
+/// parity. The caller fences the final submission before destroying the list.
+template<class T, unsigned Base, unsigned Width, unsigned Limit>
+class Ps1InlineFramePages final {
+    static_assert(Base && Width && Base < Limit);
+    T m_inline[Base];
+    Ps1FramePages<T, Width, Limit - Base> m_extra;
+    unsigned m_used = 0, m_bytes = 0, m_peak = 0;
+
+    [[gnu::noinline]] T* Grow(unsigned index, unsigned budget) {
+        const unsigned i = index - Base;
+        if (i != m_used || !m_extra.Ensure(i, m_bytes, budget > m_bytes ? budget - m_bytes : 0))
+            return nullptr;
+        ++m_used;
+        if (m_peak < m_bytes) m_peak = m_bytes;
+        return &m_extra[i];
+    }
+public:
+    static constexpr unsigned InlineCapacity = Base;
+    static constexpr unsigned Maximum = Limit;
+    unsigned ExtraBytes() const { return m_bytes; }
+    unsigned PeakExtraBytes() const { return m_peak; }
+    unsigned Capacity() const { return Base + m_extra.Capacity(); }
+    T* Reserve(unsigned index, unsigned extraBudget = ~0u) {
+        if (index < Base) return &m_inline[index];
+        return Grow(index, extraBudget);
+    }
+    template<class Gpu>
+    bool Begin(Gpu& gpu, unsigned idleSubmissions = 8) {
+        if (m_bytes) {
+            if (!m_extra.GuardsIntact()) return false;
+            if (m_extra.ShouldTrim(m_used, idleSubmissions)) {
+                gpu.waitChainIdle();
+                m_extra.Trim(m_used, m_bytes);
+            }
+        }
+        m_used = 0;
+        return true;
+    }
+};
 } // namespace helengine::ps1

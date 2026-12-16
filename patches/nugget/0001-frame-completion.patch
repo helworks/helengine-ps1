@@ -102,3 +102,81 @@ diff --git a/psyqo/src/ordering-table.cpp b/psyqo/src/ordering-table.cpp
 +#endif
      }
  }
+diff --git a/psyqo/advancedpad.hh b/psyqo/advancedpad.hh
+index f2e82923..635ad661 100644
+--- a/psyqo/advancedpad.hh
++++ b/psyqo/advancedpad.hh
+@@ -102,6 +102,13 @@ class AdvancedPad {
+     enum class PollingMode { Normal, Fast };
+     void initialize(PollingMode mode = PollingMode::Normal);
+
++    // Optional direct-port protocol. Return a nine-byte request or nullptr for
++    // a standard poll. The argument is the previous transfer's raw device ID.
++    using PollRequest = const uint8_t *(*)(void *, uint8_t);
++    void setPollRequest(unsigned port, void *context, PollRequest callback) {
++        if (port < 2) m_request[port] = {context, callback, None};
++    }
++
+     /**
+      * @brief Sets the event callback function.
+      *
+@@ -262,6 +269,11 @@ class AdvancedPad {
+         uint16_t packed[6];
+     };
+
++    struct Request {
++        void *context;
++        PollRequest callback;
++        uint8_t reply;
++    } m_request[2] = {};
+     PadData m_padData[8];
+     eastl::function<void(Event)> m_callback;
+     bool m_connected[8] = {false, false, false, false, false, false, false, false};
+diff --git a/psyqo/src/advancedpad.cpp b/psyqo/src/advancedpad.cpp
+index 494ea017..d7b015de 100644
+--- a/psyqo/src/advancedpad.cpp
++++ b/psyqo/src/advancedpad.cpp
+@@ -177,6 +177,9 @@ void psyqo::AdvancedPad::readPad() {
+     uint8_t port = m_portToProbe;
+
+     for (unsigned i = 0; i < portsToProbeByVSync; i++) {
++        auto &request = m_request[port];
++        const auto *command = request.callback ? request.callback(request.context, request.reply) : nullptr;
++        const auto previous = m_padData[port * 4];
+         configurePort(port);
+
+         uint8_t *padData = reinterpret_cast<uint8_t *>(&m_padData[port * 4].packed[0]);
+@@ -185,6 +188,10 @@ void psyqo::AdvancedPad::readPad() {
+         for (unsigned ticks = 0, maxTicks = 5; ticks < maxTicks; ticks++) {
+             if (portDevType[port] == PadType::Multitap) {
+                 dataOut = outputMultitap(ticks);
++            } else if (command && ticks < 9 &&
++                       (ticks < 2 || portDevType[port] == AnalogPad || portDevType[port] == ConfigMode ||
++                        (portDevType[port] == DigitalPad && command[1] == 0x43))) {
++                dataOut = command[ticks];
+             } else {
+                 dataOut = outputDefault(ticks);
+             }
+@@ -194,7 +201,6 @@ void psyqo::AdvancedPad::readPad() {
+             // Set port type and total number of half-words to read
+             if (ticks == 2) {
+                 if (dataIn == 0x5a || dataIn == 0x00) {  // Verify idhi byte
+-                    // To-do: Implement config mode
+                     // If the LED was previously forced off, as is the case with xloader, the pad will return 0x00 for
+                     // idhi. The pad will reset after a few seconds of no activity, but we can't wait that long. For
+                     // now, we can just ignore this and treat it as a normal pad
+@@ -284,6 +290,14 @@ void psyqo::AdvancedPad::readPad() {
+
+         // End transmission
+         SIO::Ctrl = 0;
++        if (request.callback) {
++            request.reply = padData[0] ? uint8_t(PadType::None) : portDevType[port];
++            // A config reply has no buttons. Hold the last sample until
++            // the next read, including a refused nonstandard command.
++            if (command && (request.reply == ConfigMode || (command[1] != ReadPad && request.reply == None))) {
++                m_padData[port * 4] = previous;
++            }
++        }
+         port ^= 1;
+     }  // port loop
+     m_portToProbe = port;

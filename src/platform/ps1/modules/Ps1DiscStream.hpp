@@ -50,6 +50,21 @@ public:
     unsigned WorkspaceBytes() const { return Buffer ? RingBytes : 0; }
     /// <summary>Copies all requested bytes, or consumes nothing when fewer bytes are ready. Maximum request is 20480.</summary>
     bool Read(void* destination, unsigned bytes);
+    /// <summary>Visit a ready, contiguous range without copying it. The bytes
+    /// stay pinned until the callback succeeds. A short range, ring wrap or
+    /// rejected callback consumes nothing. Use Read for ranges that wrap.
+    /// The callback must not retain the pointer or reenter this stream.</summary>
+    template<class Visitor>
+    bool ReadContiguous(unsigned bytes, Visitor&& visit) {
+        if (!bytes || bytes > MaximumReadBytes || Available() < bytes) return false;
+        const unsigned cursor = Consumed;
+        const unsigned start = cursor & (RingBytes - 1);
+        if (bytes > RingBytes - start) return false;
+        const std::uint8_t* data = Buffer + start;
+        if (!visit(data) || Consumed != cursor || !Opened || Failure || SeekPending) return false;
+        PublishRead(cursor + bytes);
+        return true;
+    }
     /// <summary>Reports that asynchronous Close has released this action and its callback storage.</summary>
     bool Closed() const;
     /// <summary>Reports controller errors or an unexpected controller state until the next successful Open.</summary>
@@ -62,6 +77,8 @@ public:
     bool Seek(unsigned byteOffset);
 
 private:
+    /// <summary>Release the input range to the CD DMA producer after its last CPU read.</summary>
+    void PublishRead(unsigned next);
     /// <summary>Physical sector size in 2x data mode.</summary>
     static constexpr unsigned SectorBytes = 2048;
     /// <summary>Power-of-two capacity; large batches amortize physical-drive pause and restart latency.</summary>
