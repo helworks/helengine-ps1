@@ -485,7 +485,7 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
         runActive = false;
     };
 #endif
-    for (std::uint16_t i = PendingCount; i > 0; --i) {
+    for (unsigned i = PendingCount; i > 0;) {
         const PendingUiDrawable& pending = *PendingOrder[i - 1u];
 #if defined(PS1_CPU_PROFILE)
         const bool packetIsSprite = pending.IsTextured() && pending.Texture != nullptr;
@@ -496,15 +496,13 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
             runActive = true;
         }
 #endif
-        bool queued = false;
+        bool queued;
         if (pending.IsTextured() && pending.Texture != nullptr) {
-            const Ps1RuntimeTexture& texture = *pending.Texture;
-            queued = Renderer.QueueAuthoredUiSprite(pending.Vertices, texture.VramX, texture.VramY, texture.ClutX,
-                                                     texture.ClutY, texture.PixelsPerWord(),
-                                                     pending.Color, pending.SemiTransparent, pending.Bucket,
-                                                     pending.PacketRevision == 0 ? nullptr : &pending,
-                                                     pending.PacketRevision);
+            const unsigned emitted = Renderer.QueueAuthoredUiSprites(PendingOrder, i);
+            i -= emitted;
+            queued = emitted != 0;
         } else {
+            --i;
             const Ps1UiTriangle triangle{pending.Vertices[0], pending.Vertices[1], pending.Vertices[2]};
             queued = Renderer.QueueAuthoredUiTriangle(triangle, pending.Color, pending.SemiTransparent, pending.Bucket);
         }
@@ -858,6 +856,15 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
         (border.W == 0 ? 0u : static_cast<std::uint32_t>(count - fillCount));
     RequestedShapeTriangles = requestedTriangles > 0xFFFFFFFFu - RequestedShapeTriangles
         ? 0xFFFFFFFFu : RequestedShapeTriangles + requestedTriangles;
+    if (requestedTriangles == 0) return;
+    if (PendingCount + requestedTriangles > PendingUiCapacity) {
+        Reject("PS1_UI_QUEUE_CAPACITY");
+        return;
+    }
+    if (PendingShapes + requestedTriangles > Ps1FramePacketLimits::UiTriangles) {
+        Reject("PS1_UI_SHAPE_CAPACITY");
+        return;
+    }
     psyqo::Color fillColor;
     psyqo::Color borderColor;
     TryColor(fill, false, fillColor);
@@ -868,21 +875,31 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
     TryMapAlphaToBlend(border.W, borderSemiTransparent);
     // Core's VisitOrdered supplies world-depth and hierarchy order. All UI packets
     // share one OT bucket and FlushPendingInVisitOrder reverses insertion to retain it.
-    const std::uint16_t bucket = 0;
+    // Reserve once and write directly into the frame queue. Bounds cover
+    // only visible triangles, including the border-only and fill-only cases.
+    PendingShapes = static_cast<std::uint16_t>(PendingShapes + requestedTriangles);
+    std::int16_t minY = 32767, maxY = -32768;
     for (std::uint16_t i = 0; i < count; ++i) {
         const bool isFill = i < fillCount;
         const std::uint8_t alpha = isFill ? fill.W : border.W;
         if (alpha == 0) continue;
-        PendingUiDrawable pending{};
+        PendingUiDrawable& pending = Pending[PendingCount];
+        PendingOrder[PendingCount++] = &pending;
         pending.Kind = PendingKind::Shape;
+        pending.PacketRevision = 0;
+        pending.Texture = nullptr;
         pending.Vertices[0] = triangles[i].a;
         pending.Vertices[1] = triangles[i].b;
         pending.Vertices[2] = triangles[i].c;
         pending.Color = isFill ? fillColor : borderColor;
-        pending.Bucket = bucket;
         pending.SemiTransparent = isFill ? fillSemiTransparent : borderSemiTransparent;
-        if (!AppendPending(pending)) return;
+        for (unsigned j = 0; j < 3; ++j) {
+            const auto y = pending.Vertices[j].y;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
     }
+    IncludeBounds(PendingKind::Shape, minY, maxY);
 }
 
 void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
@@ -953,20 +970,18 @@ void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
         Reject("PS1_UI_TEXTURE_CROSSES_PAGE");
         return;
     }
-    // Keep UVs relative to the texture. QueueAuthoredUiSprite applies the page-local VRAM
+    // Keep UVs relative to the texture. WriteUiSprite applies the page-local VRAM
     // offset when it builds the GPU packet; adding it here too makes non-aligned textures
     // sample a second, unrelated offset within the same texture page.
     const ::byte4 tint = sprite->get_Color();
     if (tint.W == 0) return;
     psyqo::Color modulation;
     TryColor(tint, true, modulation);
-    const std::uint16_t bucket = 0;
     PendingUiDrawable pending{};
     pending.Kind = PendingKind::Sprite;
     for (unsigned i = 0; i < 4; ++i) pending.Vertices[i] = vertices[i];
     pending.Texture = texture;
     pending.Color = modulation;
-    pending.Bucket = bucket;
     TryMapAlphaToBlend(tint.W, pending.SemiTransparent);
     Ps1UiVertex safeQuads[16][4]{};
     std::uint16_t safeCount = 0;
@@ -1020,13 +1035,13 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         Reject("PS1_UI_TEXT_TRANSFORM_REJECTED");
         return;
     }
-    const std::uint16_t bucket = 0;
     CachedText* cached = nullptr;
     for (CachedText& entry : TextCache) {
         if (entry.Drawable == text) { cached = &entry; break; }
     }
-    const ::Component* clipComponents[64]{};
-    ::IClipRegion2D* clipRegions[8]{};
+    // Only the counted prefix of each scratch array is read or copied.
+    const ::Component* clipComponents[64];
+    ::IClipRegion2D* clipRegions[8];
     unsigned componentCount = 0, clipCount = 0;
     bool clipCacheable = true;
     {
@@ -1100,7 +1115,7 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         cached->Key[1] == static_cast<std::uint16_t>(ActiveViewport.y) &&
         cached->Key[2] == static_cast<std::uint16_t>(ActiveViewport.width) &&
         cached->Key[3] == static_cast<std::uint16_t>(ActiveViewport.height) &&
-        cached->Key[10] == bucket && cached->Key[13] == width && cached->Key[14] == height &&
+        cached->Key[10] == PendingUiDrawable::Bucket && cached->Key[13] == width && cached->Key[14] == height &&
         cached->Key[33] == static_cast<std::uint16_t>(clipRect.x) &&
         cached->Key[34] == static_cast<std::uint16_t>(clipRect.y) &&
         cached->Key[35] == static_cast<std::uint16_t>(clipRect.width) &&
@@ -1134,7 +1149,6 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
             pending.Kind = PendingKind::Text;
             pending.Texture = texture;
             pending.Color = MovingColor;
-            pending.Bucket = bucket;
             pending.SemiTransparent = MovingSemiTransparent;
             pending.PacketRevision = revision;
             if (pending.Vertices[0].y < cached->MinY) cached->MinY = pending.Vertices[0].y;
@@ -1208,7 +1222,7 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
     key[7] = static_cast<std::uint32_t>(size.X);
     key[8] = floatBits(lineHeight);
     key[9] = floatBits(spaceWidth);
-    key[10] = bucket;
+    key[10] = PendingUiDrawable::Bucket;
     key[11] = static_cast<std::uint32_t>(alignment);
     key[12] = passCount;
     key[13] = width;
@@ -1355,7 +1369,6 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
             }
             pending.Texture = texture;
             pending.Color = pass.gpuColor;
-            pending.Bucket = bucket;
             pending.SemiTransparent = pass.semiTransparent;
             if (recordMovement) {
                 recordMovement = MovingText.Record({x + pass.x, y + pass.y},

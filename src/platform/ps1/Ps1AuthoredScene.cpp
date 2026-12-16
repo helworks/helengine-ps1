@@ -441,8 +441,8 @@ void Ps1AuthoredScene::frame() {
     ++m_frameSequence;
     helengine_ps1_frame_diagnostics.CompletedFrames = m_frameSequence;
     MarkFrameStage(Ps1FrameStage::FrameCompleted);
-#if !defined(PS1_BENCHMARK_BASELINE) && !defined(PS1_BENCHMARK_TRACE)
-    // Legacy TTY diagnostics cannot perturb any new measured window.
+#if !defined(PS1_BENCHMARK_BASELINE) && !defined(PS1_BENCHMARK_TRACE) && !defined(PS1_CD_BENCHMARK)
+    // BIOS TTY checkpoints can stall a measured frame long enough to fill the CD ring.
     if (m_frameSequence == 1800) m_steadyStartVblank = vblankFrame;
     if (m_frameSequence == 2400) {
         ramsyscall_printf("PS1_AUTHORED_STEADY_CADENCE frames=600 vblanks=%u\n",

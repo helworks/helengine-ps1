@@ -57,6 +57,15 @@ static void TestRetainedRectangles() {
     assert(mesh && mesh != &scratch && mesh->Count == 2 && mesh->FillCount == 2);
     assert(cache.Resolve(0, key, scratch) == mesh);
     assert(mesh->Triangles[0].c.x == 50);
+    // Isolate changes in the first, penultimate and final words of the key.
+    key.Position.x += 1;
+    assert(cache.Resolve(0, key, scratch)->Triangles[0].c.x == 51);
+    key.Viewport.y = 5;
+    assert(cache.Resolve(0, key, scratch)->Triangles[0].a.y == 13);
+    key.Viewport.height = 0;
+    assert(!cache.Resolve(0, key, scratch));
+    key.Viewport = {0, 0, 320, 240};
+    assert(cache.Resolve(0, key, scratch)->Triangles[0].a.y == 8);
     key.Width = 0;
     assert(cache.Resolve(0, key, scratch)->Count == 0);
     key.Width = 50;

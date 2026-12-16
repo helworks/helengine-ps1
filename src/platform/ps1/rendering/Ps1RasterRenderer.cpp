@@ -824,62 +824,44 @@ bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, p
     return true;
 }
 
-bool Ps1RasterRenderer::QueueAuthoredUiSprite(const Ps1UiVertex (&vertices)[4], std::uint16_t vramX,
-                                              std::uint16_t vramY, std::uint16_t clutX, std::uint16_t clutY,
-                                              std::uint16_t pixelsPerWord,
-                                              psyqo::Color modulation, bool semiTransparent, std::uint16_t bucket,
-                                              const void* cacheSource, std::uint32_t cacheRevision) {
-    Ps1FrameContext* context = m_authoredContext;
-    if (context == nullptr) {
-        ++m_stats.ownershipFailures;
-        m_stats.failure = Ps1RenderFailure::Ownership;
-        return false;
-    }
-    Ps1FrameContext::TexturedQuadFragment* fragment = context->TryAppendTexturedQuad(bucket);
-    if (fragment == nullptr) {
-        ++m_stats.capacityFailures;
-        m_stats.failure = Ps1RenderFailure::Capacity;
-        return false;
-    }
-    if (!context->ReuseTexturedQuad(*fragment, cacheSource, cacheRevision)) {
-        const std::uint16_t baseU = static_cast<std::uint16_t>((vramX % 64u) * pixelsPerWord);
-        const std::uint16_t baseV = static_cast<std::uint16_t>(vramY % 256u);
-        const auto point = [](const Ps1UiVertex& input) {
-            return psyqo::Vertex{{.x = input.x, .y = input.y}};
-        };
-        const auto uv = [baseU, baseV](const Ps1UiVertex& input) {
-            return psyqo::PrimPieces::UVCoords{static_cast<std::uint8_t>(baseU + input.u),
-                                                static_cast<std::uint8_t>(baseV + input.v)};
-        };
-        const auto paddedUv = [baseU, baseV](const Ps1UiVertex& input) {
-            return psyqo::PrimPieces::UVCoordsPadded{static_cast<std::uint8_t>(baseU + input.u),
-                                                      static_cast<std::uint8_t>(baseV + input.v), 0};
-        };
-        psyqo::PrimPieces::TPageAttr page;
-        page.setPageX(static_cast<std::uint8_t>(vramX / 64u));
-        page.setPageY(static_cast<std::uint8_t>(vramY / 256u));
-        page.set(pixelsPerWord == 4u ? psyqo::Prim::TPageAttr::Tex4Bits :
-                 pixelsPerWord == 2u ? psyqo::Prim::TPageAttr::Tex8Bits : psyqo::Prim::TPageAttr::Tex16Bits);
-        if (semiTransparent) page.set(psyqo::Prim::TPageAttr::HalfBackAndHalfFront);
-        const psyqo::PrimPieces::ClutIndex clut(static_cast<std::uint16_t>(clutX / 16u), clutY);
-        fragment->primitive = psyqo::Prim::TexturedQuad(modulation);
-        if (semiTransparent) fragment->primitive.setSemiTrans();
-        else fragment->primitive.setOpaque();
-        fragment->primitive.pointA = point(vertices[0]);
-        fragment->primitive.uvA = uv(vertices[0]);
-        fragment->primitive.clutIndex = clut;
-        fragment->primitive.pointB = point(vertices[1]);
-        fragment->primitive.uvB = uv(vertices[1]);
-        fragment->primitive.tpage = page;
-        fragment->primitive.pointC = point(vertices[2]);
-        fragment->primitive.uvC = paddedUv(vertices[2]);
-        fragment->primitive.pointD = point(vertices[3]);
-        fragment->primitive.uvD = paddedUv(vertices[3]);
-        context->RememberTexturedQuad(*fragment, cacheSource, cacheRevision);
-    }
-    ++m_stats.uiSprites;
-    m_stats.uiTriangles = static_cast<std::uint16_t>(m_stats.uiTriangles + 2u);
-    return true;
+void Ps1RasterRenderer::UiTexturePage::Set(std::uint16_t x, std::uint16_t y, std::uint16_t clutX,
+                                          std::uint16_t clutY, std::uint16_t pixelsPerWord) {
+    BaseU = static_cast<std::uint16_t>((x % 64u) * pixelsPerWord);
+    BaseV = static_cast<std::uint16_t>(y % 256u);
+    Page.setPageX(static_cast<std::uint8_t>(x / 64u));
+    Page.setPageY(static_cast<std::uint8_t>(y / 256u));
+    Page.set(pixelsPerWord == 4u ? psyqo::Prim::TPageAttr::Tex4Bits :
+             pixelsPerWord == 2u ? psyqo::Prim::TPageAttr::Tex8Bits : psyqo::Prim::TPageAttr::Tex16Bits);
+    Page.set(psyqo::Prim::TPageAttr::HalfBackAndHalfFront);
+    Clut = psyqo::PrimPieces::ClutIndex(static_cast<std::uint16_t>(clutX / 16u), clutY);
+}
+
+void Ps1RasterRenderer::WriteUiSprite(psyqo::Prim::TexturedQuad& quad, const Ps1UiVertex (&vertices)[4],
+                                      const UiTexturePage& page, psyqo::Color color, bool semiTransparent) {
+    const auto point = [](const Ps1UiVertex& input) {
+        return psyqo::Vertex{{.x = input.x, .y = input.y}};
+    };
+    const auto uv = [&](const Ps1UiVertex& input) {
+        return psyqo::PrimPieces::UVCoords{static_cast<std::uint8_t>(page.BaseU + input.u),
+                                            static_cast<std::uint8_t>(page.BaseV + input.v)};
+    };
+    const auto paddedUv = [&](const Ps1UiVertex& input) {
+        return psyqo::PrimPieces::UVCoordsPadded{static_cast<std::uint8_t>(page.BaseU + input.u),
+                                                  static_cast<std::uint8_t>(page.BaseV + input.v), 0};
+    };
+    quad.setColor(color);
+    if (semiTransparent) quad.setSemiTrans();
+    else quad.setOpaque();
+    quad.pointA = point(vertices[0]);
+    quad.uvA = uv(vertices[0]);
+    quad.clutIndex = page.Clut;
+    quad.pointB = point(vertices[1]);
+    quad.uvB = uv(vertices[1]);
+    quad.tpage = page.Page;
+    quad.pointC = point(vertices[2]);
+    quad.uvC = paddedUv(vertices[2]);
+    quad.pointD = point(vertices[3]);
+    quad.uvD = paddedUv(vertices[3]);
 }
 
 void Ps1RasterRenderer::CancelAuthoredFrame() {

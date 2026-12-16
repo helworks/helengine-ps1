@@ -95,7 +95,9 @@ private:
         Ps1UiVertex Vertices[4]{};
         const Ps1RuntimeTexture* Texture = nullptr;
         psyqo::Color Color{};
-        std::uint16_t Bucket = 0;
+        // The visitor establishes depth order. One OT bucket preserves that
+        // order across shapes, sprites and text without reading a per-quad Z.
+        static constexpr std::uint16_t Bucket = 0;
         PendingKind Kind = PendingKind::Shape;
         bool SemiTransparent = false;
         // Text and sprite packets both use textured quads. Derive the flag

@@ -100,16 +100,51 @@ class Ps1RasterRenderer final {
                            Ps1Vector3 normalScale = {1.0f, 1.0f, 1.0f});
     bool QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, psyqo::Color color, bool semiTransparent,
                                  std::uint16_t bucket);
-    bool QueueAuthoredUiSprite(const Ps1UiVertex (&vertices)[4], std::uint16_t vramX, std::uint16_t vramY,
-                               std::uint16_t clutX, std::uint16_t clutY, std::uint16_t pixelsPerWord,
-                               psyqo::Color modulation, bool semiTransparent, std::uint16_t bucket,
-                               const void* cacheSource = nullptr, std::uint32_t cacheRevision = 0);
+    // The page parameters are constant across glyphs of the same atlas.
+    // Resolve them lazily so a fully retained run reads no texture metadata.
+    template<class Packet>
+    unsigned QueueAuthoredUiSprites(const Packet* const* order, unsigned count) {
+        if (m_authoredContext == nullptr) {
+            ++m_stats.ownershipFailures;
+            m_stats.failure = Ps1RenderFailure::Ownership;
+            return 0;
+        }
+        const void* source = nullptr;
+        UiTexturePage page;
+        const auto emit = [&](psyqo::Prim::TexturedQuad& quad, const Packet& packet) {
+            const auto* texture = packet.Texture;
+            if (source != texture) {
+                page.Set(texture->VramX, texture->VramY, texture->ClutX, texture->ClutY, texture->PixelsPerWord());
+                source = texture;
+            }
+            WriteUiSprite(quad, packet.Vertices, page, packet.Color, packet.SemiTransparent);
+        };
+        const unsigned emitted = m_authoredContext->AppendTexturedQuads(order, count, emit);
+        if (emitted == 0) {
+            ++m_stats.capacityFailures;
+            m_stats.failure = Ps1RenderFailure::Capacity;
+        }
+        m_stats.uiSprites = static_cast<std::uint16_t>(m_stats.uiSprites + emitted);
+        m_stats.uiTriangles = static_cast<std::uint16_t>(m_stats.uiTriangles + 2u * emitted);
+        return emitted;
+    }
+
     bool SubmitAuthoredFrame(psyqo::GPU& gpu, psyqo::Color clearColor);
     void CancelAuthoredFrame();
 
     const Ps1RenderStats& Stats() const { return m_stats; }
 
   private:
+    struct UiTexturePage {
+        psyqo::PrimPieces::TPageAttr Page;
+        psyqo::PrimPieces::ClutIndex Clut;
+        std::uint16_t BaseU, BaseV;
+        void Set(std::uint16_t x, std::uint16_t y, std::uint16_t clutX,
+                 std::uint16_t clutY, std::uint16_t pixelsPerWord);
+    };
+    static void WriteUiSprite(psyqo::Prim::TexturedQuad& quad, const Ps1UiVertex (&vertices)[4],
+                              const UiTexturePage& page, psyqo::Color color, bool semiTransparent);
+
     static constexpr std::int32_t NormalTrz = 512;
     static constexpr std::int32_t InvalidTrz = 200;
     static constexpr std::uint32_t FullTurn = 2048;

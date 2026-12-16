@@ -28,7 +28,7 @@ public:
     const Mesh* Resolve(unsigned index, const Key& key, Mesh& scratch) {
         Entry* slot = index < Capacity ? &Slots[index] : nullptr;
         if (slot && slot->Inputs.Viewport.width > 0 &&
-            __builtin_memcmp(&key, &slot->Inputs, sizeof(Key)) == 0) return &slot->Output;
+            SameKey(key, slot->Inputs)) return &slot->Output;
         Mesh& mesh = slot ? slot->Output : scratch;
         if (slot) slot->Inputs.Viewport.width = 0;
         if (!TryBuildRectTriangles(key.Position, {static_cast<float>(key.Width), static_cast<float>(key.Height)},
@@ -40,6 +40,21 @@ public:
 
 private:
     static_assert(sizeof(Key) == 40, "Geometry keys must not contain padding");
+    // The PS1 libc memcmp walks one byte at a time. Compare aligned words,
+    // preserving the bit pattern of floats without aliasing through a cast.
+    static bool SameKey(const Key& a, const Key& b) {
+        static_assert(alignof(Key) >= alignof(std::uint32_t));
+        const auto* left = reinterpret_cast<const unsigned char*>(&a);
+        const auto* right = reinterpret_cast<const unsigned char*>(&b);
+        for (unsigned i = 0; i < sizeof(Key); i += sizeof(std::uint32_t)) {
+            std::uint32_t x, y;
+            __builtin_memcpy(&x, left + i, sizeof(x));
+            __builtin_memcpy(&y, right + i, sizeof(y));
+            if (x != y) return false;
+        }
+        return true;
+    }
+
     struct Entry { Key Inputs; Mesh Output; };
     Entry Slots[Capacity]{};
 };

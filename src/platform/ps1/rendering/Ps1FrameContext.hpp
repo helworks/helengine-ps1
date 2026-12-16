@@ -10,6 +10,7 @@
 #include "psyqo/primitives/quads.hh"
 
 #include <cstdint>
+#include <new>
 
 namespace helengine::ps1 {
 
@@ -88,6 +89,43 @@ class Ps1FrameContext final {
     TexturedTriangleFragment* TryReserveTexturedTriangle();
     bool Insert(TexturedTriangleFragment& fragment, std::uint16_t bucket);
     TexturedQuadFragment* TryAppendTexturedQuad(std::uint16_t bucket);
+    // Consume the textured suffix in reverse order because the OT prepends.
+    // A miss rewrites just that primitive, then the same loop can hit again.
+    // The writer must only fill the primitive, never reserve more slots.
+    template<class Packet, class Writer>
+    unsigned AppendTexturedQuads(const Packet* const* order, unsigned count, Writer&& write) {
+        if (m_state != State::Building) return 0;
+        const unsigned start = m_texturedReservedCount;
+        const unsigned available = TexturedQuadCapacity - start;
+        const unsigned limit = count < available ? count : available;
+        auto& table = CameraTable();
+        unsigned emitted = 0;
+        for (; emitted < limit; ++emitted) {
+            const unsigned slot = start + emitted;
+            const Packet* packet = order[count - emitted - 1];
+            if (!packet || packet->Bucket >= 256u) break;
+            // Reserving a triangle clears the source and revision. A matching
+            // source therefore also proves that the quad member is active.
+            const auto revision = packet->PacketRevision;
+            if (m_texturedCacheSources[slot] != packet || !revision ||
+                m_texturedCacheRevisions[slot] != revision) {
+                if (!packet->IsTextured() || !packet->Texture) break;
+                if (m_texturedTriangleKind[slot]) {
+                    new (&m_texturedSlots[slot].Quad) TexturedQuadFragment();
+                    m_texturedTriangleKind[slot] = false;
+                }
+                write(m_texturedSlots[slot].Quad.primitive, *packet);
+                m_texturedCacheSources[slot] = revision ? packet : nullptr;
+                m_texturedCacheRevisions[slot] = revision;
+            }
+            table.insert(m_texturedSlots[slot].Quad, packet->Bucket);
+            m_texturedInserted[slot] = 1;
+        }
+        m_texturedReservedCount = static_cast<std::uint16_t>(start + emitted);
+        m_texturedInsertedCount = static_cast<std::uint16_t>(m_texturedInsertedCount + emitted);
+        return emitted;
+    }
+
     bool ReuseTexturedQuad(const TexturedQuadFragment& fragment, const void* source, std::uint32_t revision) const;
     void RememberTexturedQuad(const TexturedQuadFragment& fragment, const void* source, std::uint32_t revision);
     bool Insert(TexturedQuadFragment& fragment, std::uint16_t bucket);
