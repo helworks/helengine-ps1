@@ -1,6 +1,8 @@
 """Synthetic private journal records only. These tests never open a guest."""
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+import struct
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -9,6 +11,94 @@ import audit_route as audit
 
 def event(tool, args, response, failed=False):
     return audit.encode(dict(tool=tool, args=args, response=response, failed=failed)) + b'\n'
+
+
+class VideoTests(TestCase):
+    def setUp(self):
+        from PIL import Image
+        stream = BytesIO()
+        image = Image.new('RGB', (2, 1), (7, 19, 211))
+        image.save(stream, format='PNG')
+        self.raw = stream.getvalue()
+        self.directory = Path('/capture/frames/A1')
+        self.saved = '/capture/frames/A1/000001.png'
+        self.row = dict(frame=1, image=dict(width=2, height=1, rgb=sha256(image.tobytes()).hexdigest()))
+        self.provenance = dict(byte_len=len(self.raw), sha256=sha256(self.raw).hexdigest())
+        self.reply = dict(kind='image', mime_type='image/png', saved_path=self.saved,
+                          provenance=self.provenance)
+
+    def verify(self, reply, row=None, path=None):
+        raw = event('screenshot', dict(save_path=path or self.saved), reply)
+        journal = audit.Journal(BytesIO(raw), 'graph')
+        with patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'is_symlink', return_value=False), \
+                patch.object(Path, 'read_bytes', return_value=self.raw):
+            return audit.screenshot(journal, self.directory, row or self.row)
+
+    def test_exact_frame_and_generation(self):
+        self.assertEqual(self.verify(self.reply), self.provenance['sha256'])
+        for path in ('/capture/frames/A2/000001.png', '/capture/frames/A1/000002.png'):
+            with self.assertRaisesRegex(ValueError, 'wrong call'):
+                self.verify(self.reply, path=path)
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                self.verify(dict(self.reply, saved_path=path))
+
+    def test_png_hash_and_length(self):
+        for change in (dict(sha256='a'*64), dict(byte_len=len(self.raw)-1)):
+            with self.assertRaisesRegex(ValueError, 'provenance'):
+                self.verify(dict(self.reply, provenance=self.provenance | change))
+
+    def test_correct_png_wrong_dense_data(self):
+        for change in (dict(rgb='a'*64), dict(width=1, height=2)):
+            with self.assertRaisesRegex(ValueError, 'pixels|dimensions'):
+                self.verify(self.reply, dict(self.row, image=self.row['image'] | change))
+
+    def test_reject_corrupt_stream_with_matching_receipt(self):
+        self.raw = self.raw[:-16]
+        with self.assertRaises((OSError, SyntaxError, ValueError)):
+            self.verify(dict(self.reply, provenance=dict(byte_len=len(self.raw), sha256=sha256(self.raw).hexdigest())))
+
+
+class IdentityTests(TestCase):
+    def sample(self, frame, address, data, plan=None, pc=0, epoch='f0#s0'):
+        region = dict(memory_type='ram', address=address-0x80000000, length=len(data))
+        boundary = dict(stop_epoch=epoch, memory_mapping_epoch=epoch, runtime_generation='launch',
+                        clocks=[dict(domain='mednafen.frame', value=frame)])
+        response = dict(state='frozen', consistency='frozen_boundary', total_bytes=len(data),
+                        reads=[dict(region, index=0, hex=data.hex())], boundary=boundary)
+        raw = event('read_memory_batch', dict(ranges=[region]), response)
+        journal = audit.Journal(BytesIO(raw), 'graph')
+        journal.owner = {'launch': 'launch'}
+        journal.boundary = boundary
+        samples = {}
+        audit.identity_probe(journal, dict(frame=frame, epoch='f0#s0', pc=pc), plan or {}, samples)
+        self.assertEqual(journal.count, 1)
+        return samples
+
+    def test_function_range_bytes_and_epoch(self):
+        start = 0x80012340
+        plan = {1425: ('PinnedStream4Read', start, b'12345678')}
+        self.sample(1425, start, b'12345678', plan, start+4)
+        for data, pc, epoch in [(b'12345678', start+8, 'f0#s0'), (b'12345679', start, 'f0#s0'),
+                                (b'12345678', start, 'f0#s1')]:
+            with self.assertRaises(ValueError):
+                self.sample(1425, start, data, plan, pc, epoch)
+
+    def test_diagnostics_and_final_snapshot(self):
+        address, size = audit.DIAGNOSTICS
+        samples = {}
+        for frame in (1200, 2440, 2700, 2799, 3230, 3300):
+            data = struct.pack('<8I', 0x48454650, 2, 14, frame-100, frame, int(frame == 1200), 1, 0)
+            samples.update(self.sample(frame, address, data))
+        ram = bytes(address-0x80000000) + data
+        audit.verify_probes(samples, ram)
+        with self.assertRaisesRegex(ValueError, 'final diagnostics'):
+            audit.verify_probes(samples, ram[:-size])
+        samples[2799]['completedFrames'] = samples[2700]['completedFrames']
+        with self.assertRaisesRegex(ValueError, 'stalled phase'):
+            audit.verify_probes(samples, ram)
+        for seq, transition in [(1, 1), (2, 0), (2, 2)]:
+            with self.assertRaisesRegex(ValueError, 'invalid frame diagnostics'):
+                self.sample(1200, address, struct.pack('<8I', 0x48454650, seq, 14, 1, 1, transition, 1, 0))
 
 
 class JournalTests(TestCase):

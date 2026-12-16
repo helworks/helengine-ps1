@@ -63,7 +63,10 @@ class CodeTools:
                 'unexpected operation or arguments')
         s = self.session
         if name == 'code_status':
-            return self.status()
+            current = self.status()
+            if getattr(s,'proof',None):
+                s.proof.status(current)
+            return current
         if name == 'code_record':
             scan, _ = s.record(self.rows)
             return dict(self.status(), discs={v:str(s.media[v][0]) for v in 'AB'},
@@ -72,6 +75,8 @@ class CodeTools:
         require(type(rid) is str and type(cue) is str and Path(cue).is_absolute(), 'invalid recording or path')
         decision = s.check(rid,Path(cue),target)
         if decision not in ('A','B'):
+            if getattr(s,'proof',None):
+                s.proof.pending = decision
             raise ValueError(decision)
         baseline = s.original
         if target < len(self.rows):
@@ -84,6 +89,8 @@ class CodeTools:
         delta = compare(baseline,candidate)
         if decision == 'A':
             require(all(value is None for value in delta['first'].values()), 'same-disc replay diverged')
+        if getattr(s,'proof',None):
+            s.proof.replay(candidate,delta)
         return dict(self.status(), **delta)
 
 

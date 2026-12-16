@@ -1,17 +1,77 @@
 """Recompute PS1 Code MCP evidence from private journals, without launching a guest."""
 import argparse
 from hashlib import sha256
+from io import BytesIO
 import json
+import struct
 from pathlib import Path, PurePosixPath
 
 from mcp_route import (BINARY, FIRMWARE, MCP, PINS, Transport, encode, endpoint, frame_scan,
                        headless, media, movie, read_frame, require, session)
 from dense_replay import verify_dense
 import code_server
+import residency
+from artifacts import Elf
 
 MENU = '43fa169999ed9b9c171cd9283c6660eccd6af1671af6bfdb2429e120401b2961'
 REFUSALS = ['unknown_recording', 'unreadable_image', 'unreviewed_media', 'invalid_target']
 WINDOWS = ('scratchpad', 'bios', 'ram', 'spu', 'vram')
+DIAGNOSTICS = (2148513400, 32)
+PHASES = ((1200, 2440), (2700, 2799), (3230, 3300))
+TRANSITIONS = {1200: 1, 2700: 0, 3300: 0}
+
+
+def identity_plan(pair, build):
+    """Resolve only the reviewed boot symbols from the ELF bound to this disc."""
+    version = build['version']
+    boot, = (image for image in build['images'] if image['member'] == 'BOOT.EXE')
+    elf = Elf((pair/version/'package/helengine_ps1.elf').read_bytes())
+    require(elf.digest == boot['elfSha256'], 'wrong boot ELF')
+    name = 'helengine_ps1_frame_diagnostics'
+    obj, = elf.objects[name]
+    field, = (item for item in boot['objects'] if item['name'] == name)
+    require(obj[:2] == DIAGNOSTICS == (field['address'], field['bytes']), 'wrong diagnostics layout')
+    plan = {}
+    for frame, name, start, size in (
+        (1425, 'PinnedStream4Read', 2148371256, 84),
+        (2721, 'DrawText', 2148299228, 25468),
+        (3261 if version == 'A' else 3260, 'FlushPendingInVisitOrder', 2148324696, 992),
+    ):
+        symbol, = (entry for key, entries in elf.functions.items() if name in key
+                   for entry in entries if entry[:2] == (start, size))
+        plan[frame] = (name, start, elf.read(symbol))
+    return plan
+
+
+def identity_probe(journal, row, plan, samples):
+    frame = row['frame']
+    if frame in plan:
+        name, start, expected = plan[frame]
+        size = len(expected)
+        require(start <= row['pc'] < start + size and row['pc'] % 4 == 0, 'PC outside ELF function')
+    elif any(frame in pair for pair in PHASES):
+        start, size = DIAGNOSTICS
+    else:
+        return
+    epoch = row['epoch']
+    raw = residency.read(journal, journal.owner, frame, start, size, {(epoch, epoch)})
+    if frame in plan:
+        require(raw == expected, 'resident function differs from ELF')
+        samples[frame] = dict(function=name, sha256=sha256(raw).hexdigest())
+        return
+    magic, seq, stage, completed, _, transition, _, _ = struct.unpack('<8I', raw)
+    require(magic == 0x48454650 and seq % 2 == 0 and transition in (0, 1)
+            and transition == TRANSITIONS.get(frame, transition), 'invalid frame diagnostics')
+    samples[frame] = dict(completedFrames=completed, transition=transition, stage=stage,
+                          sha256=sha256(raw).hexdigest())
+
+
+def verify_probes(samples, ram):
+    for first, last in PHASES:
+        require(samples[first]['completedFrames'] < samples[last]['completedFrames'], 'stalled phase')
+    offset = DIAGNOSTICS[0] - 0x80000000
+    require(samples[3300]['sha256'] == sha256(ram[offset:offset+DIAGNOSTICS[1]]).hexdigest(),
+            'final diagnostics changed')
 
 
 class Journal:
@@ -51,8 +111,10 @@ class Journal:
             expected = '0x4000' if args['arguments']['buttons'] == ['cross'] else '0x0000'
             require(data['applied_mask'] == expected, 'wrong controller mask')
         elif method == 'step':
-            self.frame += 1
-            require(data['advances'] == [dict(count=1, requested=1, status='completed', unit='frames')],
+            count = args['count']
+            require(type(count) is int and count > 0, 'wrong step count')
+            self.frame += count
+            require(data['advances'] == [dict(count=count, requested=count, status='completed', unit='frames')],
                     'wrong frame advance')
         return data
 
@@ -94,8 +156,47 @@ class Journal:
         return dict(commands=self.count, sha256=self.hash.hexdigest())
 
 
-def replay(folder, label, pair, manifest, inputs, stdio=False):
+def check_png(raw, expected):
+    """Validate the PNG stream and compare decoded RGB bytes with the frozen guest."""
+    from PIL import Image
+
+    require(raw.endswith(b'\x00\x00\x00\x00IEND\xaeB\x60\x82'), 'incomplete PNG stream')
+    with Image.open(BytesIO(raw), formats=['PNG']) as image:
+        require(not image.is_animated and image.size == (expected['width'], expected['height']),
+                'wrong screenshot dimensions or animation')
+        image.verify()
+    with Image.open(BytesIO(raw), formats=['PNG']) as image:
+        require(sha256(image.convert('RGB').tobytes()).hexdigest() == expected['rgb'],
+                'different screenshot pixels')
+
+
+def screenshot(journal, directory, row):
+    """Only open a locally derived file. Neither path supplied by the journal is trusted."""
+    path = directory/f"{row['frame']:06}.png"
+    saved = path.as_posix()
+    if path.drive:
+        saved = '/mnt/' + path.drive[0].lower() + saved[2:]
+    reply = journal('screenshot', dict(save_path=saved))
+    require(reply['kind'] == 'image' and reply['mime_type'] == 'image/png' and reply['saved_path'] == saved,
+            'wrong screenshot receipt')
+    require(path.is_file() and not path.is_symlink(), 'missing or linked screenshot')
+    raw = path.read_bytes()
+    provenance = reply['provenance']
+    require(provenance['byte_len'] == len(raw) and provenance['sha256'] == sha256(raw).hexdigest(),
+            'wrong screenshot provenance')
+    check_png(raw, row['image'])
+    return provenance['sha256']
+
+
+def replay(folder, label, pair, manifest, inputs, stdio=False, video=False):
     cue, build, target = media(pair, manifest, label[0])
+    if video:
+        plan = identity_plan(pair, build)
+        samples = {}
+        directory = folder.resolve()/'frames'/label
+        require(directory.resolve(strict=True) == directory and {p.name for p in directory.iterdir()} ==
+                {f'{i:06}.png' for i in range(1, len(inputs)+1)}, 'incomplete or extra screenshots')
+        sequence = sha256()
     with (folder/label/'journal.jsonl').open('rb') as stream:
         journal = Journal(stream, build['cueGraph'])
         guest = journal.start(cue.relative_to(pair).parts)
@@ -103,6 +204,9 @@ def replay(folder, label, pair, manifest, inputs, stdio=False):
         rows = [read_frame(guest, launch, 0)]
         for frame, buttons in enumerate(inputs, 1):
             rows.append(read_frame(guest, launch, frame, buttons))
+            if video:
+                sequence.update(bytes.fromhex(screenshot(journal, directory, rows[-1])))
+                identity_probe(journal, rows[-1], plan, samples)
         last = rows[-1]
         snap = endpoint.capture(journal, guest.who, last, pins=PINS)
         require([sha256(region).hexdigest() for region in snap.regions] == last['windows'], 'final windows')
@@ -120,6 +224,9 @@ def replay(folder, label, pair, manifest, inputs, stdio=False):
             require(guest.call('psx_dense') == dense and guest.call('get_state')['state'] == snap.registers,
                     'controller probe changed frozen state')
         receipt = journal.finish()
+        if video:
+            verify_probes(samples, snap.regions[2])
+            receipt.update(screenshots=len(inputs), pngSequenceSha256=sequence.hexdigest(), identity=samples)
     scan = dict(identity=guest.who, rows=rows, mode='mcp-dense', timelineStart=None, digestUntil=len(inputs))
     return scan, snap, receipt
 
@@ -165,14 +272,17 @@ def verify_stdio(path, runs, recording):
         success(dict(status(run), **code_server.compare(base, run)))
 
 
-def audit(folder, pair, stdio=None):
+def audit(folder, pair, stdio=None, video=False):
     menu = (pair/'pair.json').is_file()
+    require(not video or (menu and stdio is not None), 'video requires menu and stdio')
     manifest = None
     if menu:
         raw = (pair/'pair.json').read_bytes()
         require(sha256(raw).hexdigest() == MENU, 'unexpected menu pair')
         manifest = json.loads(raw)
     labels = ('A1','A2','B1','B2')
+    if video:
+        require({p.name for p in (folder/'frames').iterdir()} == set(labels), 'wrong video generations')
     if not menu and not stdio and (folder/'B3').is_dir():
         labels = ('A1','A2','B3','B4')  # Initial controller labeled by global launch ordinal.
     require({p.parent.name for p in folder.glob('*/journal.jsonl')} == set(labels), 'unexpected launches')
@@ -182,8 +292,10 @@ def audit(folder, pair, stdio=None):
     require(inputs == expected, 'unexpected movie')
     scans, snaps, journals = [], {}, {}
     for label in labels:
-        scan, snap, journals[label] = replay(folder, label, pair, manifest, inputs, stdio is not None)
+        scan, snap, journals[label] = replay(folder, label, pair, manifest, inputs, stdio is not None, video)
         require(snaps.setdefault(label[0], snap) == snap, 'unstable snapshot')
+        if video:
+            require(journals[label]['identity'] == journals[label[0]+'1']['identity'], 'unstable identity probes')
         scans.append(scan)
     a, b = scans[0]['rows'], scans[2]['rows']
     require(raw == encode(dict(inputs=inputs, graph=scans[0]['identity']['cueGraph'],
@@ -219,9 +331,10 @@ if __name__ == '__main__':
     parser.add_argument('folder', type=Path)
     parser.add_argument('--pair', type=Path, required=True)
     parser.add_argument('--stdio', type=Path, help='outer check_server JSONL replies in place of summary.json')
+    parser.add_argument('--video', action='store_true', help='verify each menu screenshot against frozen RGB')
     args = parser.parse_args()
     try:
-        result = audit(args.folder, args.pair, args.stdio)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        result = audit(args.folder, args.pair, args.stdio, args.video)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, SyntaxError) as exc:
         parser.error('invalid or incomplete private evidence (' + type(exc).__name__ + ')')
     print(json.dumps(result, indent=2))

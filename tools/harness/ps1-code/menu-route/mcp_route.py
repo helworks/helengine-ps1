@@ -57,6 +57,7 @@ class Transport:
 
 class CodeSession:
     """One recorded movie and reviewed media pair. Leave the selected target frozen until close."""
+    proof = None
     def __init__(self, root, manifest, binary, pins, out, home):
         self.root, self.manifest, self.binary, self.pins = root, manifest, binary, pins
         self.media = {v:media(root, manifest, v) for v in 'AB'}
@@ -121,8 +122,12 @@ class CodeSession:
         require(launch not in self.launches, 'reused launch')
         self.launches.add(launch)
         rows = [read_frame(g, launch, 0)]
+        if self.proof:
+            self.proof.begin(label,build,rows[0],launch)
         for f in range(1, target+1):
             rows.append(read_frame(g, launch, f, list(self.movie[f-1])))
+            if self.proof:
+                self.proof.frame(request,rows[-1])
             if f % 150 == 0:
                 print(label, f, file=sys.stderr, flush=True)
         last = rows[-1]
@@ -131,6 +136,8 @@ class CodeSession:
             game = headless.game_state(snap.regions[2], build, site, menu=self.manifest is not None)
             require(game['hudMatches'], 'unexpected HUD')
             last['game'] = game
+            if self.proof:
+                self.proof.result(game)
         require(g.call('psx_dense')['image'] == last['image'], 'image drift')
         with (self.out/(label+'.json')).open('xb') as stream:
             stream.write(encode(rows))
@@ -188,6 +195,10 @@ def prepare(args):
         rows = movie(args.frames,args.press,args.hold)
     args.out.mkdir(mode=0o700)
     controller = CodeSession(args.pair, manifest, args.mcp, PINS, args.out, home)
+    if args.video:
+        from capture import Capture
+        require(args.stdio and manifest and rows == movie(3300,[2701,2801],18), 'unexpected video route')
+        controller.proof = Capture(controller,args.manifest_sha)
     return controller,rows
 
 
@@ -215,6 +226,7 @@ if __name__ == '__main__':
     parser.add_argument('--mcp', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--stdio', action='store_true', help='Serve the approved PS1 pair as local MCP tools')
+    parser.add_argument('--video', action='store_true', help='Record completed internal game frames and live checks')
     kind = parser.add_mutually_exclusive_group(required=True)
     kind.add_argument('--historical', action='store_true')
     kind.add_argument('--manifest-sha')

@@ -1,0 +1,21 @@
+{
+  "qualification": false,
+  "frame": 636,
+  "region": "ram",
+  "address": "0xfa018",
+  "changedBytes": 31,
+  "moduleSha256": {
+    "A": "f7e6d0ea48c28a7b1e0605e79156862dfd855221216694e873b6f09962324c4c",
+    "B": "01d25aaf959315e72a678d6994abac415ec8ee0183d4d0f27cb36199b3e485c4"
+  },
+  "journals": {
+    "A": {
+      "commands": 83,
+      "sha256": "832413d2daa91e4ad67134bb537ef2558656d1f0ec15ebb558b79a8c32c89405"
+    },
+    "B": {
+      "commands": 83,
+      "sha256": "7804c5b1df40168255593c889c5d6be288383b2a5c90ca3b42123aefc666667f"
+    }
+  }
+}

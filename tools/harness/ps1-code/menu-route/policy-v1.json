@@ -1,0 +1,128 @@
+{
+  "platform": "ps1",
+  "feature": "codeRerun",
+  "id": "ps1-code-menu/1",
+  "requiredChecks": [
+    "A1.boot.code",
+    "A1.boot.pc",
+    "A1.boot.counter",
+    "A1.menu.code",
+    "A1.menu.pc",
+    "A1.menu.counter",
+    "A1.scene.code",
+    "A1.scene.pc",
+    "A1.scene.counter",
+    "A1.result",
+    "reject.unknown_recording",
+    "reject.invalid_target",
+    "reject.unreadable_image",
+    "reject.unreviewed_media",
+    "A2.boot.code",
+    "A2.boot.pc",
+    "A2.boot.counter",
+    "A2.menu.code",
+    "A2.menu.pc",
+    "A2.menu.counter",
+    "A2.scene.code",
+    "A2.scene.pc",
+    "A2.scene.counter",
+    "A2.result",
+    "A2.replay",
+    "B1.boot.code",
+    "B1.boot.pc",
+    "B1.boot.counter",
+    "B1.menu.code",
+    "B1.menu.pc",
+    "B1.menu.counter",
+    "B1.scene.code",
+    "B1.scene.pc",
+    "B1.scene.counter",
+    "B1.result",
+    "B1.replay",
+    "B2.boot.code",
+    "B2.boot.pc",
+    "B2.boot.counter",
+    "B2.menu.code",
+    "B2.menu.pc",
+    "B2.menu.counter",
+    "B2.scene.code",
+    "B2.scene.pc",
+    "B2.scene.counter",
+    "B2.result",
+    "B2.replay"
+  ],
+  "identity": [
+    {
+      "phase": "A1.boot",
+      "code": "A1.boot.code",
+      "pc": "A1.boot.pc",
+      "counter": "A1.boot.counter"
+    },
+    {
+      "phase": "A1.menu",
+      "code": "A1.menu.code",
+      "pc": "A1.menu.pc",
+      "counter": "A1.menu.counter"
+    },
+    {
+      "phase": "A1.scene",
+      "code": "A1.scene.code",
+      "pc": "A1.scene.pc",
+      "counter": "A1.scene.counter"
+    },
+    {
+      "phase": "A2.boot",
+      "code": "A2.boot.code",
+      "pc": "A2.boot.pc",
+      "counter": "A2.boot.counter"
+    },
+    {
+      "phase": "A2.menu",
+      "code": "A2.menu.code",
+      "pc": "A2.menu.pc",
+      "counter": "A2.menu.counter"
+    },
+    {
+      "phase": "A2.scene",
+      "code": "A2.scene.code",
+      "pc": "A2.scene.pc",
+      "counter": "A2.scene.counter"
+    },
+    {
+      "phase": "B1.boot",
+      "code": "B1.boot.code",
+      "pc": "B1.boot.pc",
+      "counter": "B1.boot.counter"
+    },
+    {
+      "phase": "B1.menu",
+      "code": "B1.menu.code",
+      "pc": "B1.menu.pc",
+      "counter": "B1.menu.counter"
+    },
+    {
+      "phase": "B1.scene",
+      "code": "B1.scene.code",
+      "pc": "B1.scene.pc",
+      "counter": "B1.scene.counter"
+    },
+    {
+      "phase": "B2.boot",
+      "code": "B2.boot.code",
+      "pc": "B2.boot.pc",
+      "counter": "B2.boot.counter"
+    },
+    {
+      "phase": "B2.menu",
+      "code": "B2.menu.code",
+      "pc": "B2.menu.pc",
+      "counter": "B2.menu.counter"
+    },
+    {
+      "phase": "B2.scene",
+      "code": "B2.scene.code",
+      "pc": "B2.scene.pc",
+      "counter": "B2.scene.counter"
+    }
+  ]
+}
