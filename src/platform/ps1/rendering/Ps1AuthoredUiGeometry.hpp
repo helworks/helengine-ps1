@@ -44,11 +44,38 @@ struct Ps1UiTriangle {
 
 namespace ui_geometry_detail {
 
-inline bool Finite(float value) {
-    return value == value && value <= 3.402823466e+38F && value >= -3.402823466e+38F;
+// PS1 uses IEEE binary32 and software floating point. Inspecting the bits
+// avoids several runtime comparisons per coordinate, including on cache hits.
+inline std::uint32_t FloatBits(float value) {
+    std::uint32_t bits;
+    static_assert(sizeof(bits) == sizeof(value));
+    __builtin_memcpy(&bits, &value, sizeof(bits));
+    return bits;
 }
 
-inline long Round(float value) { return static_cast<long>(value >= 0.0f ? value + 0.5f : value - 0.5f); }
+inline bool Finite(float value) {
+    return (FloatBits(value) & 0x7fffffffu) < 0x7f800000u;
+}
+
+// For |value| < 2^23 keep one fractional bit, then round the magnitude.
+// The predecessor of 0.5f is the one extra case where adding 0.5f in
+// binary32 rounds to 1.0f. Preserve the previous result on both sides.
+inline long RoundSmall(std::uint32_t bits) {
+    const std::uint32_t magnitude = bits & 0x7fffffffu;
+    if (magnitude < 0x3effffffu) return 0;
+    const unsigned exponent = magnitude >> 23;
+    const std::uint32_t significand = (magnitude & 0x7fffffu) | 0x800000u;
+    const long rounded = exponent < 127u ? 1L :
+        static_cast<long>(((significand >> (127u + 22u - exponent)) + 1u) >> 1);
+    return bits >> 31 ? -rounded : rounded;
+}
+
+// Keep these conversions shared across glyph, sprite and rectangle builders.
+[[gnu::noinline]] inline long Round(float value) {
+    const auto bits = FloatBits(value);
+    if ((bits & 0x7fffffffu) < FloatBits(8388608.0f)) return RoundSmall(bits);
+    return static_cast<long>(value >= 0.0f ? value + 0.5f : value - 0.5f);
+}
 
 inline float Sin(float value) {
     return static_cast<float>(::sin(static_cast<double>(value)));
@@ -62,12 +89,19 @@ inline float Atan2(float y, float x) {
     return static_cast<float>(::atan2(static_cast<double>(y), static_cast<double>(x)));
 }
 
-inline bool ToScreen(float x, float y, const Ps1ScreenRect& viewport, std::int16_t& outX, std::int16_t& outY) {
-    x += static_cast<float>(viewport.x);
-    y += static_cast<float>(viewport.y);
-    if (!Finite(x) || !Finite(y) || x < -32768.0f || x > 32767.0f || y < -32768.0f || y > 32767.0f) return false;
-    outX = static_cast<std::int16_t>(Round(x));
-    outY = static_cast<std::int16_t>(Round(y));
+[[gnu::noinline]] inline bool ToScreen(float x, float y, const Ps1ScreenRect& viewport, std::int16_t& outX, std::int16_t& outY) {
+    if (viewport.x) x += static_cast<float>(viewport.x);
+    if (viewport.y) y += static_cast<float>(viewport.y);
+    // Positive binary32 bit patterns are ordered by magnitude. The signed
+    // limits also reject infinities and NaNs before either output changes.
+    const auto fits = [](std::uint32_t bits) {
+        const auto limit = bits >> 31 ? FloatBits(32768.0f) : FloatBits(32767.0f);
+        return (bits & 0x7fffffffu) <= limit;
+    };
+    const auto bx = FloatBits(x), by = FloatBits(y);
+    if (!fits(bx) || !fits(by)) return false;
+    outX = static_cast<std::int16_t>(RoundSmall(bx));
+    outY = static_cast<std::int16_t>(RoundSmall(by));
     return true;
 }
 

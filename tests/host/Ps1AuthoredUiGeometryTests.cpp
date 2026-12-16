@@ -206,7 +206,61 @@ static void TestMultilinePacketUpdates() {
     assert(!update("99\n33", "91\n33", limit));
 }
 
+static void TestScreenRounding() {
+    using namespace ui_geometry_detail;
+    const auto reference = [](float value) {
+        return static_cast<long>(value >= 0.0f ? value + 0.5f : value - 0.5f);
+    };
+    const auto check = [&](float x, float y, Ps1ScreenRect viewport) {
+        const float px = x + static_cast<float>(viewport.x);
+        const float py = y + static_cast<float>(viewport.y);
+        const bool valid = std::isfinite(px) && std::isfinite(py) &&
+            px >= -32768.0f && px <= 32767.0f && py >= -32768.0f && py <= 32767.0f;
+        std::int16_t ox = 13, oy = 17;
+        assert(ToScreen(x, y, viewport, ox, oy) == valid);
+        if (valid) {
+            assert(ox == reference(px) && oy == reference(py));
+        } else {
+            assert(ox == 13 && oy == 17);
+        }
+    };
+    const Ps1ScreenRect screen{0, 0, 320, 240}, split{160, -120, 160, 120};
+    // Include both neighbours of every half-pixel threshold. Adding 0.5f
+    // to the float immediately below 0.5f itself rounds up to 1.0f.
+    for (int i = -32769; i <= 32768; ++i) {
+        const float half = static_cast<float>(i) + 0.5f;
+        for (float x : {std::nextafter(half, -INFINITY), half, std::nextafter(half, INFINITY)}) {
+            assert(Round(x) == reference(x));
+            check(x, 0, screen);
+            check(0, x, screen);
+            check(x, -x, split);
+        }
+    }
+    for (float x : {0.0f, -0.0f, -32768.0f, 32767.0f, 32768.0f, std::nextafter(-32768.f, -INFINITY),
+                    std::nextafter(32767.f, INFINITY), 8388607.5f, 8388609.0f, -8388609.0f}) {
+        assert(Round(x) == reference(x));
+        check(x, 0, screen);
+        check(0, x, screen);
+    }
+    // Sample the entire exponent range, including signed zeros, subnormals and NaNs.
+    std::uint32_t bits = 0;
+    for (unsigned i = 0; i < 100000; ++i) {
+        bits = bits * 1664525u + 1013904223u;
+        float x;
+        __builtin_memcpy(&x, &bits, sizeof(x));
+        assert(Finite(x) == std::isfinite(x));
+        if (std::isfinite(x) && std::abs(x) < 1.0e9f) assert(Round(x) == reference(x));
+        check(x, 0, screen);
+        check(3, x, split);
+    }
+    for (float x : {INFINITY, -INFINITY, NAN}) {
+        assert(!Finite(x));
+        check(x, 2, screen);
+    }
+}
+
 int main() {
+    TestScreenRounding();
     TestMultilinePacketUpdates();
     TestRetainedRectangles();
     TestMovingTextLayout();
