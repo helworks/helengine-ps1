@@ -4,4 +4,4 @@ O [guia de edição](ps1-code/iteration/CURRENT.md) mostra como recompilar a cen
 
 Para experimentar streaming, veja os [perfis de hardware](hardware-profiles/README.md). O controle de velocidade exige o Mednafen e o MCP recompilados com os patches da harness.
 
-Os testes de execução usam uma geração sintética. Os relatórios de compilação são medições locais anteriores à integração. O repositório não inclui mídia, firmware, capturas ou dumps de memória.
+O [ensaio de Code sem interface](ps1-code/rerun/README.md#ensaio-sem-interface) mede o resultado de uma alteração em quatro partidas do Demo Disc. O [tracer de GPU](ps1-gpu-trace/README.md) associa palavras enviadas pela CPU e pelo DMA aos despachos do Mednafen. Os testes unitários usam dados sintéticos. O repositório não inclui mídia, firmware, capturas ou dumps de memória.
