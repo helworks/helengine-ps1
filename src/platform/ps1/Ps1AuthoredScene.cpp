@@ -35,7 +35,6 @@
 #include "platform/ps1/profiling/Ps1CpuProfileSink.hpp"
 #include "platform/ps1/profiling/Ps1NumericPolicySelfTest.hpp"
 #endif
-#include "platform/ps1/rendering/Ps1FrameOverlayText.hpp"
 #include "psyqo/alloc.h"
 #include "psyqo/kernel.hh"
 #include "runtime/native_list.hpp"
@@ -52,6 +51,8 @@
 #include "platform/ps1/modules/Ps1ModuleFramePolicy.hpp"
 #include "psyqo/cdrom-device.hh"
 #endif
+
+extern "C" char __ram_top;
 
 #if !defined(PS1_SCENE_MODULES)
 extern "C" const std::uint8_t he_ps1_authored_archive[];
@@ -189,6 +190,7 @@ void Ps1AuthoredScene::InitializeCore() {
     m_core = new ::Core(m_options);
     ramsyscall_printf("PS1_CORE_CONSTRUCTED core=%p\n", m_core);
     m_core->Initialize(m_render3D, m_render2D, m_input, m_platform, m_options);
+    m_core->SetPlatformOwnedPerformanceOverlayPresentation(true);
 #if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
     m_core->SetVideoBackend(m_videoBackend);
 #endif
@@ -369,6 +371,27 @@ void Ps1AuthoredScene::frame() {
     } else {
         m_core->Draw();
     }
+    // FPSComponent publishes its font on attachment and clears it on teardown.
+    // Never restart a deferred chain or paint over a camera-free loading frame.
+    const bool showPanel = !boundaryDeferred && !waitingForTransitionCamera &&
+                           m_core->get_ResolvedPerformanceOverlayFont() != nullptr;
+    if (showPanel) {
+        if (!m_panelVisible) {
+            m_overlayWindowStartUs = frameStartUs;
+            m_overlayUpdateTotalUs = m_overlayDrawTotalUs = m_overlayFrames = 0;
+            m_overlayText = {};
+            m_panelDirty[0] = m_panelDirty[1] = true;
+        }
+        const unsigned parity = gpu().getParity();
+        if (m_panelDirty[parity]) {
+            psyqo::Prim::FastFill clear;
+            gpu().getNextClear(clear);
+            m_panel[parity].primitive.Paint(m_overlayText, clear.rect.pos.y);
+            m_panelDirty[parity] = false;
+        }
+        gpu().chain(m_panel[parity]);
+    }
+    m_panelVisible = showPanel;
 #if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
     const std::uint64_t benchmarkDrawEnd = he_cpp_custom::MonotonicMicroseconds();
 #endif
@@ -384,22 +407,27 @@ void Ps1AuthoredScene::frame() {
     m_updateTotalUs += updateEndUs - frameStartUs;
     m_boundaryTotalUs += boundaryEndUs - updateEndUs;
     m_drawTotalUs += m_lastFrameEndUs - boundaryEndUs;
-    m_overlayUpdateTotalUs += updateEndUs - frameStartUs;
-    ++m_overlayFrames;
+    if (showPanel) {
+        m_overlayUpdateTotalUs += updateEndUs - frameStartUs;
+        m_overlayDrawTotalUs += m_lastFrameEndUs - boundaryEndUs;
+        ++m_overlayFrames;
+    }
     m_core->SetHostFrameTimings(static_cast<double>(updateEndUs - frameStartUs) / 1000.0,
                                 static_cast<double>(m_lastFrameEndUs - boundaryEndUs) / 1000.0);
-    if (m_lastFrameEndUs - m_overlayWindowStartUs >= 500000u) {
-        const double drawMilliseconds = m_core->get_LastRenderManager3DDrawMilliseconds();
-        Ps1FrameOverlayText overlay{};
+    if (showPanel && m_lastFrameEndUs - m_overlayWindowStartUs >= 500000u) {
+        // Application RAM up to the SDK heap high-water mark plus current stack.
+        // Exclude the BIOS region and the unused gap between heap and stack.
+        std::uintptr_t sp;
+        asm volatile("move %0, $sp" : "=r"(sp));
+        const auto bytes = reinterpret_cast<std::uintptr_t>(psyqo_heap_end()) - 0x80010000u +
+                           (reinterpret_cast<std::uintptr_t>(&__ram_top) - sp);
         const Ps1FrameOverlaySample sample{m_overlayFrames, m_lastFrameEndUs - m_overlayWindowStartUs,
-                                           m_overlayUpdateTotalUs,
-                                           static_cast<std::uint64_t>(drawMilliseconds * 1000.0 + 0.5)};
-        if (TryFormatFrameOverlayText(sample, overlay)) {
-            m_core->SetPerformanceOverlayTextRows(true, HeCppString(overlay.update),
-                                                  HeCppString(overlay.render), HeCppString(), HeCppString());
-        }
+                                           m_overlayUpdateTotalUs, m_overlayDrawTotalUs, (bytes + 1023u) / 1024u};
+        psyqo::Kernel::assert(TryFormatFrameOverlayText(sample, m_overlayText), "PS1_PANEL_INVALID_SAMPLE");
+        m_panelDirty[0] = m_panelDirty[1] = true;
         m_overlayWindowStartUs = m_lastFrameEndUs;
         m_overlayUpdateTotalUs = 0;
+        m_overlayDrawTotalUs = 0;
         m_overlayFrames = 0;
     }
     ++m_profileFrames;

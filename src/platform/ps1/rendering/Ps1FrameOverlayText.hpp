@@ -1,87 +1,59 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 
 namespace helengine::ps1 {
 
+/** Frame cadence and CPU totals from the same sampling window, excluding the scene boundary from draw. */
 struct Ps1FrameOverlaySample {
     std::uint32_t frameCount;
     std::uint64_t elapsedMicroseconds;
     std::uint64_t updateTotalMicroseconds;
-    std::uint64_t renderMicroseconds;
+    std::uint64_t drawTotalMicroseconds;
+    std::uint32_t ramKiB;
 };
 
+/** Fixed cells keep both decimal points, the units and the separator stationary at 320x240. */
 struct Ps1FrameOverlayText {
-    char update[48]{};
-    char render[48]{};
+    char fps[6] = "   --";
+    char ram[9] = "---- KIB";
+    char timing[16] = "   --ms|   --ms";
 };
 
 namespace frame_overlay_detail {
 
-class Writer {
-public:
-    Writer(char* output, std::size_t capacity) : Cursor(output), End(output + capacity) {}
+inline void Digits(char* end, unsigned value) {
+    do {
+        *--end = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+}
 
-    bool Append(const char* text) {
-        while (*text != '\0') {
-            if (Cursor + 1 >= End) return false;
-            *Cursor++ = *text++;
-        }
-        return true;
+/** Values over one second retain a bounded indication instead of wrapping into the other column. */
+inline void Tenths(char* field, std::uint64_t value) {
+    if (value > 9999) {
+        field[1] = '>';
+        field[2] = field[3] = field[4] = '9';
+        return;
     }
-
-    bool AppendUnsigned(std::uint64_t value) {
-        char digits[20]{};
-        unsigned count = 0;
-        do {
-            digits[count++] = static_cast<char>('0' + value % 10u);
-            value /= 10u;
-        } while (value != 0);
-        while (count != 0) {
-            if (Cursor + 1 >= End) return false;
-            *Cursor++ = digits[--count];
-        }
-        return true;
-    }
-
-    bool AppendTenths(std::uint64_t value) {
-        if (!AppendUnsigned(value / 10u)) return false;
-        if (Cursor + 3 > End) return false;
-        *Cursor++ = '.';
-        *Cursor++ = static_cast<char>('0' + value % 10u);
-        return true;
-    }
-
-    bool Finish() {
-        if (Cursor >= End) return false;
-        *Cursor = '\0';
-        return true;
-    }
-
-private:
-    char* Cursor;
-    char* End;
-};
+    Digits(field + 3, static_cast<unsigned>(value) / 10);
+    field[3] = '.';
+    field[4] = static_cast<char>('0' + static_cast<unsigned>(value) % 10);
+}
 
 }  // namespace frame_overlay_detail
 
-/// Formats platform frame cadence and measured update/render cost with one decimal place.
 inline bool TryFormatFrameOverlayText(Ps1FrameOverlaySample sample, Ps1FrameOverlayText& text) {
-    if (sample.frameCount == 0 || sample.elapsedMicroseconds == 0) return false;
-    const std::uint64_t fpsTenths =
-        (static_cast<std::uint64_t>(sample.frameCount) * 10000000u + sample.elapsedMicroseconds / 2u) /
-        sample.elapsedMicroseconds;
-    const std::uint64_t updateTenths =
-        (sample.updateTotalMicroseconds + static_cast<std::uint64_t>(sample.frameCount) * 50u) /
-        (static_cast<std::uint64_t>(sample.frameCount) * 100u);
-    const std::uint64_t renderTenths = (sample.renderMicroseconds + 50u) / 100u;
-    frame_overlay_detail::Writer update(text.update, sizeof(text.update));
-    frame_overlay_detail::Writer render(text.render, sizeof(text.render));
-    return update.Append("Update FPS: ") && update.AppendTenths(fpsTenths) &&
-           update.Append(" (") && update.AppendTenths(updateTenths) && update.Append(" ms)") && update.Finish() &&
-           render.Append("Render FPS: ") && render.AppendTenths(fpsTenths) &&
-           render.Append(" (") && render.AppendTenths(renderTenths) && render.Append(" ms)") && render.Finish();
+    if (!sample.frameCount || !sample.elapsedMicroseconds || sample.ramKiB > 9999) return false;
+    text = {};
+    const std::uint64_t divisor = static_cast<std::uint64_t>(sample.frameCount) * 100;
+    frame_overlay_detail::Tenths(text.fps, (sample.frameCount * 10000000ull + sample.elapsedMicroseconds / 2) /
+                                               sample.elapsedMicroseconds);
+    frame_overlay_detail::Tenths(text.timing, (sample.updateTotalMicroseconds + divisor / 2) / divisor);
+    frame_overlay_detail::Tenths(text.timing + 8, (sample.drawTotalMicroseconds + divisor / 2) / divisor);
+    for (unsigned i = 0; i < 4; ++i) text.ram[i] = ' ';
+    frame_overlay_detail::Digits(text.ram + 4, sample.ramKiB);
+    return true;
 }
 
 }  // namespace helengine::ps1

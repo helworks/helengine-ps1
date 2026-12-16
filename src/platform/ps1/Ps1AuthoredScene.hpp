@@ -5,6 +5,7 @@
 #include "psyqo/simplepad.hh"
 #include "psyqo/scene.hh"
 #include "platform/ps1/rendering/Ps1RasterRenderer.hpp"
+#include "platform/ps1/rendering/Ps1PerformancePanel.hpp"
 #if defined(PS1_SCENE_MODULES)
 #include "platform/ps1/modules/Ps1DiscSceneStartup.hpp"
 #endif
@@ -88,7 +89,12 @@ class Ps1AuthoredScene final : public psyqo::Scene {
     std::uint32_t m_profileFrames = 0;
     std::uint64_t m_overlayWindowStartUs = 0;
     std::uint64_t m_overlayUpdateTotalUs = 0;
+    std::uint64_t m_overlayDrawTotalUs = 0;
     std::uint32_t m_overlayFrames = 0;
+    Ps1FrameOverlayText m_overlayText{};
+    psyqo::Fragments::SimpleFragment<Ps1PerformancePanel> m_panel[2];
+    bool m_panelDirty[2] = {true, true};
+    bool m_panelVisible = false;
 #if defined(PS1_CPU_PROFILE)
     Ps1CpuProfileSink* m_cpuProfileSink = nullptr;
 #endif

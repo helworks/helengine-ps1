@@ -3,7 +3,7 @@
 #include "platform/ps1/rendering/Ps1PacketBudget.hpp"
 #include "platform/ps1/rendering/Ps1RotationClock.hpp"
 #include "platform/ps1/rendering/Ps1TextLayout.hpp"
-#include "platform/ps1/rendering/Ps1FrameOverlayText.hpp"
+#include "platform/ps1/rendering/Ps1PerformancePanel.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -25,12 +25,13 @@ void TestPacketBudget() {
     assert(!zero.TryReserve(slot));
 
     using Limits = helengine::ps1::Ps1FramePacketLimits;
-    assert(Limits::PacketBudgetBytes == 32768);
+    assert(Limits::PacketBudgetBytes == 35 * 1024);
     assert(Limits::GouraudTriangles == 64);
     assert(Limits::UiTriangles == 256);
     assert(Limits::TexturedTriangles == 896);
     assert(Limits::TexturedQuads == 448);
-    assert(Limits::FixedBytes == 24848);
+    assert(Limits::UiSpriteCapacity == 512);
+    assert(Limits::FixedBytes == 27408);
     assert(Limits::SceneTriangles == 376);
     assert(Limits::UiTriangles > 128);
     assert(Limits::TexturedQuads >= 291);
@@ -103,10 +104,31 @@ void TestTextGlyphCache() {
 
 void TestFrameOverlayText() {
     helengine::ps1::Ps1FrameOverlayText text{};
-    assert(helengine::ps1::TryFormatFrameOverlayText({10, 505050, 37280, 31800}, text));
-    assert(std::strcmp(text.update, "Update FPS: 19.8 (3.7 ms)") == 0);
-    assert(std::strcmp(text.render, "Render FPS: 19.8 (31.8 ms)") == 0);
-    assert(!helengine::ps1::TryFormatFrameOverlayText({0, 0, 0, 0}, text));
+    assert(std::strcmp(text.timing, "   --ms|   --ms") == 0);
+    assert(helengine::ps1::TryFormatFrameOverlayText({10, 505050, 37280, 318000, 1315}, text));
+    assert(std::strcmp(text.fps, " 19.8") == 0);
+    assert(std::strcmp(text.ram, "1315 KIB") == 0);
+    assert(std::strcmp(text.timing, "  3.7ms| 31.8ms") == 0);
+    using Panel = helengine::ps1::Ps1PerformancePanel;
+    Panel panel{};
+    panel.Paint(text, 0);
+    assert(panel.destination == (203u | (16u << 16)));
+    assert(panel.pixels[0][1] == Panel::Color(0x88c6ce));
+    assert(panel.pixels[0][2] == Panel::Color(0x10171e));
+    assert(panel.pixels[5][8] == Panel::Color(0x9fc3d1));
+    assert(panel.pixels[25][52] == Panel::Color(0xffeed3));
+    assert(helengine::ps1::TryFormatFrameOverlayText({1, 1100000, 123450, 1000000, 8192}, text));
+    assert(std::strcmp(text.timing, "123.5ms| >999ms") == 0);
+    assert(helengine::ps1::TryFormatFrameOverlayText({30, 500000, 0, 1500, 998}, text));
+    assert(std::strcmp(text.fps, " 60.0") == 0);
+    assert(std::strcmp(text.ram, " 998 KIB") == 0);
+    assert(std::strcmp(text.timing, "  0.0ms|  0.1ms") == 0);
+    panel.Paint(text, 256);
+    assert(panel.destination == (203u | (272u << 16)));
+    assert(panel.pixels[25][52] == Panel::Color(0xffeed3));
+    assert(!helengine::ps1::TryFormatFrameOverlayText({0, 500000, 0, 0, 1024}, text));
+    assert(!helengine::ps1::TryFormatFrameOverlayText({1, 0, 0, 0, 1024}, text));
+    assert(!helengine::ps1::TryFormatFrameOverlayText({1, 500000, 0, 0, 10000}, text));
 }
 
 void TestDepthBuckets() {
