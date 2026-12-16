@@ -510,8 +510,7 @@ bool Ps1RenderManager2D::FlushPendingInVisitOrder() {
             queued = emitted != 0;
         } else {
             --i;
-            const Ps1UiTriangle triangle{pending.Vertices[0], pending.Vertices[1], pending.Vertices[2]};
-            queued = Renderer.QueueAuthoredUiTriangle(triangle, pending.Color, pending.SemiTransparent, pending.Bucket);
+            queued = Renderer.QueueAuthoredUiTriangle(pending.Vertices, pending.Color, pending.SemiTransparent, pending.Bucket);
         }
         if (!queued) {
 #if defined(PS1_CPU_PROFILE)

@@ -798,7 +798,7 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
     return true;
 }
 
-bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, psyqo::Color color,
+bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiVertex (&vertices)[4], psyqo::Color color,
                                                 bool semiTransparent, std::uint16_t bucket) {
     Ps1FrameContext* context = m_authoredContext;
     if (context == nullptr) {
@@ -817,9 +817,9 @@ bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, p
     };
     fragment->primitive = psyqo::Prim::Triangle(color);
     if (semiTransparent) fragment->primitive.setSemiTrans();
-    fragment->primitive.setPointA(vertex(triangle.a));
-    fragment->primitive.setPointB(vertex(triangle.b));
-    fragment->primitive.setPointC(vertex(triangle.c));
+    fragment->primitive.setPointA(vertex(vertices[0]));
+    fragment->primitive.setPointB(vertex(vertices[1]));
+    fragment->primitive.setPointC(vertex(vertices[2]));
     ++m_stats.uiTriangles;
     return true;
 }

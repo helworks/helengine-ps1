@@ -98,7 +98,9 @@ class Ps1RasterRenderer final {
                            const std::int16_t* normals = nullptr, const Ps1GteLighting* lighting = nullptr,
                            const Ps1MeshUv* uvs = nullptr, const Ps1MeshTexture* texture = nullptr,
                            Ps1Vector3 normalScale = {1.0f, 1.0f, 1.0f});
-    bool QueueAuthoredUiTriangle(const Ps1UiTriangle& triangle, psyqo::Color color, bool semiTransparent,
+    // A pending UI entry has room for a quad. Flat triangles use its first
+    // three positions directly and never read the fourth slot or any UVs.
+    bool QueueAuthoredUiTriangle(const Ps1UiVertex (&vertices)[4], psyqo::Color color, bool semiTransparent,
                                  std::uint16_t bucket);
     // The page parameters are constant across glyphs of the same atlas.
     // Resolve them lazily so a fully retained run reads no texture metadata.
