@@ -24,6 +24,7 @@ bool TryUpdatePs1TextLines(const char* oldText, std::size_t oldSize, const char*
     if (!count || count > Capacity || !oldSize || !size || !revision) return false;
     if (available > Capacity) available = Capacity;
     bool changed[Capacity]{};
+    Ps1MeasuredTextLine measured;
     unsigned source = 0, dest = 0;
     std::size_t oldStart = 0, start = 0;
     float lineY = 0.0f;
@@ -67,7 +68,7 @@ bool TryUpdatePs1TextLines(const char* oldText, std::size_t oldSize, const char*
             dest += glyphs;
         } else if (!LayoutPs1Text(text + start, end - start, style.X, style.Y + lineY,
                                   style.LineHeight, style.SpaceWidth, style.Scale, style.BoxWidth,
-                                  style.Alignment, lookup, emit)) {
+                                  style.Alignment, lookup, emit, &measured)) {
             return false;
         }
         source += glyphs;

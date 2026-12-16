@@ -86,12 +86,22 @@ private:
 
 enum class Ps1TextAlignment { Left, Center, Right };
 
+// Optional caller scratch for short measured rows. The full layout path
+// passes no storage. Only the current line's successful lookups are read.
+struct Ps1MeasuredTextLine {
+    static constexpr unsigned Capacity = 8;
+    Ps1TextGlyph Glyphs[Capacity];
+    float Cursor[Capacity];
+    float Bearing[Capacity];
+};
+
 // Layout is kept independent of Core's native containers so the same glyph positions can be
 // checked on the host. The caller supplies cooked font metrics and receives visible glyphs.
 template <typename LookupGlyph, typename EmitGlyph>
 bool LayoutPs1Text(const char* content, std::size_t length, float baseX, float baseY,
                    float lineHeight, float spaceWidth, float scale, float boxWidth,
-                   Ps1TextAlignment alignment, LookupGlyph lookup, EmitGlyph emit) {
+                   Ps1TextAlignment alignment, LookupGlyph lookup, EmitGlyph emit,
+                   Ps1MeasuredTextLine* measured = nullptr) {
     if (content == nullptr || scale <= 0.0f || lineHeight <= 0.0f) return false;
     std::size_t lineStart = 0;
     float lineY = 0.0f;
@@ -100,6 +110,9 @@ bool LayoutPs1Text(const char* content, std::size_t length, float baseX, float b
         while (lineEnd < length && content[lineEnd] != '\n') ++lineEnd;
         float cursor = 0.0f;
         float visibleWidth = 0.0f;
+        const bool retain = measured && alignment != Ps1TextAlignment::Left &&
+                            lineEnd - lineStart <= Ps1MeasuredTextLine::Capacity;
+        unsigned present = 0;
         for (std::size_t i = lineStart; alignment != Ps1TextAlignment::Left && i < lineEnd; ++i) {
             if (content[i] == ' ') {
                 cursor += spaceWidth * scale;
@@ -109,7 +122,15 @@ bool LayoutPs1Text(const char* content, std::size_t length, float baseX, float b
             Ps1TextGlyph glyph{};
             if (!lookup(content[i], glyph)) continue;
             const float width = glyph.width * scale;
-            const float rightEdge = cursor + glyph.bearingX * scale + width;
+            const float bearing = glyph.bearingX * scale;
+            if (retain) {
+                const unsigned at = static_cast<unsigned>(i - lineStart);
+                measured->Glyphs[at] = glyph;
+                measured->Cursor[at] = cursor;
+                measured->Bearing[at] = bearing;
+                present |= 1u << at;
+            }
+            const float rightEdge = cursor + bearing + width;
             if (rightEdge > visibleWidth) visibleWidth = rightEdge;
             cursor += (glyph.advance > 0.0f ? glyph.advance : glyph.width) * scale;
         }
@@ -118,8 +139,18 @@ bool LayoutPs1Text(const char* content, std::size_t length, float baseX, float b
             if (alignment == Ps1TextAlignment::Center) lineX += (boxWidth - visibleWidth) * 0.5f;
             if (alignment == Ps1TextAlignment::Right) lineX += boxWidth - visibleWidth;
         }
+        if (retain) {
+            // Keep the two additions separate. Reassociating the bearing
+            // and cursor can move a glyph across a half-pixel boundary.
+            for (unsigned i = 0; present; ++i, present >>= 1) {
+                if (!(present & 1)) continue;
+                const auto& glyph = measured->Glyphs[i];
+                if (!emit(content[lineStart + i], glyph, lineX + measured->Cursor[i] + measured->Bearing[i],
+                          baseY + lineY + glyph.offsetY * scale)) return false;
+            }
+        }
         cursor = 0.0f;
-        for (std::size_t i = lineStart; i < lineEnd; ++i) {
+        for (std::size_t i = lineStart; !retain && i < lineEnd; ++i) {
             if (content[i] == ' ') {
                 cursor += spaceWidth * scale;
                 continue;

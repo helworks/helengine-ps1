@@ -305,11 +305,19 @@ static void TestMultilinePacketUpdates() {
         compare(after, before);
         compare("1 \n\n--\n9\n", " 2\n7\n31\n\n");
         compare("99\n88\n9\n10", "100\n8\n\n111");
+        compare("8\n33333333\n1", "1\n1 2?45 7\n2");
+        compare("123456789\n2\n3", "987654321\n7\n ");
     }
     count = full("11\n2\n33", cache);
     assert(update("11\n2\n33", "11\n1\n33", limit));
-    assert(lookups == 2);  // right alignment measures and emits only the middle line
+    assert(lookups == 1);  // the changed row reuses its measured glyph
     assert(cache[0].PacketRevision == 1 && cache[2].PacketRevision == 2 && cache[3].PacketRevision == 1);
+
+    count = full("7\n1", cache);
+    assert(update("7\n1", "12345678\n1", limit));
+    assert(lookups == 8);
+    assert(update("12345678\n1", "123456789\n1", limit));
+    assert(lookups == 18);  // long rows use the original two passes
 
     // Failure after staging a changed line must not expose any partially edited packets.
     LinePacket original[limit]{};
