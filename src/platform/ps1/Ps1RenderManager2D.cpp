@@ -547,7 +547,8 @@ void Ps1RenderManager2D::Visit(::IDrawable2D* drawable) {
         if (type != typeid(::SpriteComponent) && type != typeid(::RoundedRectComponent) &&
             type != typeid(::TextComponent)) CheckOrderAfterVisit = true;
     }
-    if (drawable->get_Parent() == nullptr || !drawable->get_Parent()->get_IsHierarchyEnabled()) return;
+    ::Entity* parent = drawable->get_Parent();
+    if (parent == nullptr || !parent->get_IsHierarchyEnabled()) return;
     if (PreloadingTextTextures) {
         auto* text = dynamic_cast<::ITextDrawable2D*>(drawable);
         if (text != nullptr) {
@@ -816,7 +817,8 @@ void Ps1RenderManager2D::ReleaseTexture(::RuntimeTexture* texture) {
 }
 
 void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
-    if (shape == nullptr || shape->get_Parent() == nullptr || !QueueOpen) return;
+    ::Entity* parent = shape == nullptr ? nullptr : shape->get_Parent();
+    if (parent == nullptr || !QueueOpen) return;
 #if defined(PS1_CPU_PROFILE)
     ScopedUiCpuSample cpuSample(CpuProfile, UiShapeDrawUs);
 #endif
@@ -824,7 +826,7 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
     Ps1UiPoint position{};
     Ps1UiPoint scale{};
     float rotation = 0.0f;
-    if (!TryScreenTransform(shape->get_Parent(), position, scale, rotation)) {
+    if (!TryScreenTransform(parent, position, scale, rotation)) {
         Reject("PS1_UI_SHAPE_TRANSFORM_REJECTED");
         return;
     }

@@ -46,11 +46,18 @@ private:
         static_assert(alignof(Key) >= alignof(std::uint32_t));
         const auto* left = reinterpret_cast<const unsigned char*>(&a);
         const auto* right = reinterpret_cast<const unsigned char*>(&b);
-        for (unsigned i = 0; i < sizeof(Key); i += sizeof(std::uint32_t)) {
-            std::uint32_t x, y;
-            __builtin_memcpy(&x, left + i, sizeof(x));
-            __builtin_memcpy(&y, right + i, sizeof(y));
-            if (x != y) return false;
+        static_assert(sizeof(Key) % 8 == 0);
+        // Both objects are aligned and every offset is a multiple of four.
+        // Keep that fact across pointer arithmetic so MIPS can use lw.
+        const auto word = [](const unsigned char* bytes) {
+            std::uint32_t value;
+            __builtin_memcpy(&value, __builtin_assume_aligned(bytes, alignof(Key)), sizeof(value));
+            return value;
+        };
+        for (unsigned i = 0; i < sizeof(Key); i += 8) {
+            const auto first = word(left + i) ^ word(right + i);
+            const auto second = word(left + i + 4) ^ word(right + i + 4);
+            if ((first | second) != 0) return false;
         }
         return true;
     }

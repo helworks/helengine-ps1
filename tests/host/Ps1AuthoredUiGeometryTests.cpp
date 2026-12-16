@@ -121,6 +121,24 @@ static void TestRetainedRectangles() {
     assert(mesh && mesh != &scratch && mesh->Count == 2 && mesh->FillCount == 2);
     assert(cache.Resolve(0, key, scratch) == mesh);
     assert(mesh->Triangles[0].c.x == 50);
+    // Every word must participate, including both halves of each pair.
+    // Each isolated mutation below makes an otherwise cached key invalid.
+    for (unsigned i = 0; i < 10; ++i) {
+        assert(cache.Resolve(0, key, scratch));
+        auto bad = key;
+        if (i == 0) bad.Position.x = NAN;
+        if (i == 1) bad.Position.y = NAN;
+        if (i == 2) bad.Scale.x = 0;
+        if (i == 3) bad.Scale.y = 0;
+        if (i == 4) bad.Width = -1;
+        if (i == 5) bad.Height = -1;
+        if (i == 6) bad.Rotation = NAN;
+        if (i == 7) bad.Border = -1;
+        if (i == 8) bad.Viewport.x = 32767;
+        if (i == 9) bad.Viewport.width = 0;
+        assert(!cache.Resolve(0, bad, scratch));
+    }
+    assert(cache.Resolve(0, key, scratch));
     // Isolate changes in the first, penultimate and final words of the key.
     key.Position.x += 1;
     assert(cache.Resolve(0, key, scratch)->Triangles[0].c.x == 51);
