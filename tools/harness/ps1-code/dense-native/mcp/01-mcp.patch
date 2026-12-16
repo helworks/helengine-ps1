@@ -1,0 +1,122 @@
+--- a/contracts/catalog.json
++++ b/contracts/catalog.json
+@@ -181,6 +181,11 @@
+       "expression": "G(relay_mutation(q,g) => explicit_context(q,g) and exclusive_relay_lease(g) and current_relay_session(q)) and G(heartbeat_stale(c) and not connection_closed(c) => not transfer_lease(c)) and G(relay_reregistration(c,g) => prior_front_closed(c) and live_identity(c) = g)"
+     },
+     {
++      "id": "PSX.DENSE.1",
++      "category": "postcondition",
++      "expression": "psx_dense.completed => frozen_frame and same_generation and five_psx_cd_window_digests and (frame = 0 or completed_rgb24_digest)"
++    },
++    {
+       "id": "MEM.READ.EXACT.1",
+       "category": "postcondition",
+       "expression": "read.ok => len(read.bytes) = request.length and read.space = request.memory_type"
+@@ -629,6 +634,15 @@
+       "expectations": ["MEM.READ.EXACT.1"]
+     },
+     {
++      "id": "psx.dense",
++      "surface": "public",
++      "methods": ["psx_dense"],
++      "route": "debug",
++      "temporal_classes": ["T0"],
++      "disposition": "retain",
++      "expectations": ["PSX.DENSE.1"]
++    },
++    {
+       "id": "memory.read_batch",
+       "surface": "public",
+       "methods": ["read_memory_batch"],
+--- a/src/bin/emucap-mcp/debug_surface.rs
++++ b/src/bin/emucap-mcp/debug_surface.rs
+@@ -1,3 +1,5 @@
++#[path = "psx_dense.rs"]
++pub(crate) mod psx_dense;
+ #[path = "debug_input.rs"]
+ pub(crate) mod input;
+
+@@ -31,6 +33,7 @@
+     "hold_until",
+     "dismiss_failure",
+     "find_pattern",
++    "psx_dense",
+     "dump_memory",
+     "probe",
+     "power_cycle",
+@@ -84,6 +87,12 @@
+
+ pub(crate) fn describe(status: &Value) -> Value {
+     let mut operations = Map::new();
++    add::<EmptyArgs>(
++        &mut operations,
++        status,
++        "psx_dense",
++        "Hash the five frozen PSX CD windows and completed RGB24 frame. Frame zero has no image.",
++    );
+     input::describe(status, &mut operations);
+     add::<ExecutionSpeedArgs>(&mut operations, status, "execution_speed",
+         "Query host pacing with {}. Set limited with an advertised percent (100=normal, 50=half, 200=double), or unlimited with mode only. Check the returned effective policy and execution state. Rates and limits are in status.execution_speed_capability.");
+@@ -241,6 +250,9 @@
+         )));
+     }
+
++    if arguments.operation == psx_dense::METHOD {
++        return psx_dense::execute(server, arguments);
++    }
+     if arguments.operation == "execution_speed" {
+         return execute_speed(server, arguments);
+     }
+--- a/src/bin/emucap-mcp/status.rs
++++ b/src/bin/emucap-mcp/status.rs
+@@ -1028,6 +1028,11 @@
+     enrich_debug_selection(value, &identity);
+     // Feature capabilities first: composite admission (timeline) reads memory_batch_capability.
+     enrich_feature_capabilities(value, &link.capabilities().features);
++    if !crate::debug_surface::psx_dense::available(link) {
++        if let Some(methods) = value.get_mut("methods").and_then(serde_json::Value::as_array_mut) {
++            methods.retain(|method| method != "psx_dense");
++        }
++    }
+     enrich_contract_status(value, &identity, &contracts);
+     enrich_recording_capability(value, recording);
+     enrich_link_status(value, port, token.as_deref(), Some(&identity));
+--- a/src/launch/mednafen.rs
++++ b/src/launch/mednafen.rs
+@@ -12,6 +12,8 @@
+ use std::io::{Error, ErrorKind};
+ use std::path::{Path, PathBuf};
+
++pub const DENSE_PATCHSET: &str = "f3631881e0db6c7def152e9b7d0770d2345d8897ad567cf212b7ebcde94ce47c";
++pub const DENSE_BINARY: &str = "96bb19d699647e2fc8529463a71cb6b5787a578205318044308a9b14f75f357c";
+ pub const PCFX_BIOS_SHA256: &str =
+     "4b44ccf5d84cc83daa2e6a2bee00fdafa14eb58bdf5859e96d8861a891675417";
+ pub const MD_REPEATABLE_PROFILE_ID: &str = "mednafen_md_repeatable";
+@@ -373,6 +375,16 @@
+         ));
+     }
+     let build_metadata = read_build_metadata(l.binary)?;
++    let dense = l.module == Some("psx") && build_metadata.as_ref().is_some_and(|m| {
++        m.binary_sha256 == DENSE_BINARY || m.patchset_sha256 == DENSE_PATCHSET
++    });
++    if dense && (l.sound || !l.headless || !l.start_frozen || profile.is_some()
++        || !build_metadata.as_ref().is_some_and(|m| m.binary_sha256 == DENSE_BINARY
++            && m.patchset_sha256 == DENSE_PATCHSET && m.upstream_revision == psx_profile::REVISION))
++    {
++        return Err(Error::new(ErrorKind::InvalidInput,
++            "PSX dense requires its verified binary, frozen start, no profile, display or sound"));
++    }
+     if profile.is_some()
+         && (l.module != Some("psx") || !l.start_frozen
+             || build_metadata.as_ref().map(|m| (m.patchset_sha256.as_str(), m.upstream_revision.as_str()))
+@@ -415,6 +427,10 @@
+         },
+         &opts,
+     );
++    if dense {
++        spec = spec.env("SDL_AUDIODRIVER", "dummy");
++        spec.args.splice(0..0, ["-video.driver", "softfb", "-psx.bios_sanity", "0"].map(str::to_owned));
++    }
+     spec = spec.env("EMUCAP_PSX_PROFILE", profile.map(PsxHardwareProfile::token).unwrap_or_default());
+     if let Some(metadata) = build_metadata {
+         spec = spec

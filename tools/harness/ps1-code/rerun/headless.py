@@ -41,7 +41,7 @@ def endpoint_at(call, who, frame):
     return row, snap
 
 
-def game_state(ram, build, target):
+def game_state(ram, build, target, *, menu=False):
     code = runtime.active_function(ram, build, target)
     diag = runtime.frame_diagnostics(ram, build)
     obj = observer._component(ram, build)
@@ -50,6 +50,11 @@ def game_state(ram, build, target):
     result = (1 + state['tick'] * target['gain']) & 0xffffffff
     hud = [m[0][:-1].decode('ascii') for m in observer.HUD.finditer(ram)]
     expected = [f'RESULT {result}', f"REV 1  GAIN {target['gain']}"]
+    if menu:
+        # The two-scene image allocates the revision label before the result label.
+        require(build['startup'] == 'DemoDiscMainMenu' and target['member'] == 'MOD00000.BIN',
+                'unexpected menu image')
+        expected.reverse()
     return dict(completed=diag['completedFrames'], tick=state['tick'], result=result,
                 gain=target['gain'], code=code['code_sha256'], hud=hud,
                 hudMatches=bool(hud) and hud == expected * (len(hud)//2))

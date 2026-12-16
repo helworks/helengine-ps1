@@ -1,0 +1,74 @@
+{
+  "qualification": false,
+  "menu": false,
+  "stdio": true,
+  "journals": {
+    "A1": {
+      "commands": 5501,
+      "sha256": "4a5e7ee0038ead14bdf48c99125ce87da84861da912e6d5dd14c9acf1f1b1d7f"
+    },
+    "A2": {
+      "commands": 5486,
+      "sha256": "055c64aaf7d8c3f14fda6ee17d95abfc27bde3d55e6e39b5c820d83fbeef67f0"
+    },
+    "B1": {
+      "commands": 5486,
+      "sha256": "bff48d623fc9e11d68d5f823a95727fde6e5bcac5ff8bb720ac521b4e8652d8a"
+    },
+    "B2": {
+      "commands": 5486,
+      "sha256": "230e0383b91456953221d6f6c1284159a34b5cc3637ebfa7a8f16bfaa7330dd3"
+    }
+  },
+  "end": 900,
+  "first": {
+    "registers": 830,
+    "memory": 496,
+    "state": 496,
+    "image": 835
+  },
+  "inputFrames": 0,
+  "manifest": "55d9931cc6a77b2c4fd5c78836737d3feb3dc80df97e264064dbba801774ae11",
+  "changedByWindow": {
+    "scratchpad": 0,
+    "bios": 0,
+    "ram": 369,
+    "spu": 0,
+    "vram": 2454
+  },
+  "imageSequenceSha256": [
+    "88cebaf1c2e9e187630a72dd0d822286b9218e95dd0d801bb61c5365180c3ab2",
+    "b13d715a8bb2e5f13d7e5117ca7ed13a4813aa7898acae148cbbf6b766fca8f1"
+  ],
+  "firstByWindow": {
+    "scratchpad": null,
+    "bios": null,
+    "ram": 496,
+    "spu": null,
+    "vram": 833
+  },
+  "recording": "759d82d045d54e4346e962a8526d17c2062136735f84d7bf1a1826a2df434567",
+  "controllerRefusals": [
+    "unknown_recording",
+    "unreadable_image",
+    "unreviewed_media",
+    "invalid_target"
+  ],
+  "changedBytes": 2823,
+  "results": [
+    112,
+    186
+  ],
+  "ticks": [
+    37,
+    37
+  ],
+  "firstImageRGB": [
+    "b1c1e992e6d520a00c3c17803f1f134f33b92bf6f6bef175126a1ddb7c549980",
+    "f7afc581820400bae8c38d62243c961d3b72bf10d207766e85b6a81e11dc4f40"
+  ],
+  "finalRGB": [
+    "768a92513652625a4b36ba74c4a50cd1da9c4573eba4f953592fb986544d6dde",
+    "e4839da43b890efa040e3837c2179e3f8299bbf4070860d653871444ed3c20f6"
+  ]
+}

@@ -24,7 +24,7 @@ class Snapshot:
     regions: tuple[bytes, ...] = field(repr=False)
 
 
-def capture(call, identity, row):
+def capture(call, identity, row, *, pins=None):
     """Verify the final frame_scan row and read its five regions in WINDOWS order."""
     frame = row['frame']
     require(type(frame) is int and frame >= 0 and type(row['pc']) is int
@@ -32,7 +32,7 @@ def capture(call, identity, row):
 
     def status():
         s = call('status', {})
-        require(frame_scan.identity(s) == identity and s['state'] == 'frozen'
+        require(frame_scan.identity(s, pins=pins) == identity and s['state'] == 'frozen'
                 and type(s['frame']) is int and s['frame'] == frame, 'generation or frame')
         return s['capability_revision']
 

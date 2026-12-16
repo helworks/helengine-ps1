@@ -19,14 +19,16 @@ def address(pc):
     return pc
 
 
-def identity(s):
+def identity(s, *, pins=None):
+    backend, server, guest = pins if pins is not None else (
+        BACKEND, SERVER, 'acae9d1a0b7392c3a8b7f5cd18ed0d45e84d0be81908b1490c433208bf8e5107')
     r = s['runtime_instance']
     b = s['continuity']['runtime_binding']
     emulator = s['emulator_identity']
     require(r['adapter'] == emulator['adapter'] == 'mednafen' and s['system'] == 'psx' and s['connected'] is True
             and emulator['launch_id'] == r['launch_id'] and emulator['content'] == r['content']
-            and emulator['host_build']['binary_sha256'] == 'acae9d1a0b7392c3a8b7f5cd18ed0d45e84d0be81908b1490c433208bf8e5107'
-            and s['emulator_build'] == BACKEND and s['server_build'] == SERVER
+            and emulator['host_build']['binary_sha256'] == guest
+            and s['emulator_build'] == backend and s['server_build'] == server
             and s['identity_guard']['protected'] is True and r['start_frozen'] is True
             and r['process_state'] == 'alive' and b['state'] == 'bound' and r['launch_id']
             and r['launch_id'] == b['current_launch_id'] == b['live_launch_id'], 'PSX binding')

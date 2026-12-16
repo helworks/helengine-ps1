@@ -51,8 +51,8 @@ class _Journal:
         return data
 
 
-def _binding(status, cue_graph):
-    who = identity(status)
+def _binding(status, cue_graph, pins=None):
+    who = identity(status, pins=pins)
     runtime = status["runtime_instance"]
     require(who["cueGraph"] == cue_graph and runtime["content_identity"]["member_count"] == 2
             and runtime["system"] == "psx" and status.get("hardware_profile") is None
@@ -67,9 +67,9 @@ def _private_port():
         return listener.getsockname()[1]
 
 
-def _verify(journal, opened, media, home, port, cue_graph, cold):
+def _verify(journal, opened, media, home, port, cue_graph, cold, pins=None):
     status = journal.request("status", {})
-    who = _binding(status, cue_graph)
+    who = _binding(status, cue_graph, pins)
     native = status["native_control"]
     frame = status["frame"]
     require(status["state"] == "frozen" and type(frame) is int and frame >= 0
@@ -97,7 +97,7 @@ def _verify(journal, opened, media, home, port, cue_graph, cold):
 
 
 @contextmanager
-def open_cold(binary: Path, media: Path, folder: Path, cue_graph: str):
+def open_cold(binary: Path, media: Path, folder: Path, cue_graph: str, *, pins=None, home_root=None):
     """Yield call(method, args) for one verified, frozen launch. Leave it frozen on success."""
     binary = Path(binary).resolve(strict=True)
     media = Path(media).absolute()
@@ -106,7 +106,7 @@ def open_cold(binary: Path, media: Path, folder: Path, cue_graph: str):
     folder = Path(folder).absolute()
     folder.mkdir(mode=0o700, exist_ok=False)
     require(folder.resolve(strict=True) == folder, "noncanonical session folder")
-    home = folder / "home"
+    home = folder / "home" if home_root is None else home_root / folder.name
     home.mkdir(mode=0o700)
     port = _private_port()
     env = dict(os.environ, EMUCAP_EMU_HOME=str(home), EMUCAP_PORT=str(port))
@@ -123,18 +123,18 @@ def open_cold(binary: Path, media: Path, folder: Path, cue_graph: str):
             args = disc_plan(journal, media, cue_graph)
             opened = journal.request("launch", dict(args, start_frozen=True, psx_backend="mednafen"))
             require(journal.launch is not None, "missing PS1 launch receipt")
-            origin = _verify(journal, opened, media, home, port, cue_graph, cold=True)
+            origin = _verify(journal, opened, media, home, port, cue_graph, cold=True, pins=pins)
 
             def call(method, args):
                 require(not stream.closed and method not in ("bootstrap", "launch_plan", "launch", "stop"),
                         "session lifecycle belongs to open_cold")
                 payload = journal.request(method, args)
                 if method == "status":
-                    require(_binding(payload, cue_graph) == origin, "PS1 generation changed")
+                    require(_binding(payload, cue_graph, pins) == origin, "PS1 generation changed")
                 return payload
 
             yield call
-            require(_verify(journal, opened, media, home, port, cue_graph, cold=False) == origin
+            require(_verify(journal, opened, media, home, port, cue_graph, cold=False, pins=pins) == origin
                     and media_digest("ps1", media) == cue_graph, "PS1 session changed")
         finally:
             try:
