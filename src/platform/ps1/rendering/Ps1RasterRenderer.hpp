@@ -53,6 +53,11 @@ struct Ps1RenderStats {
     std::uint32_t capacityLimit = 0;
     std::uint32_t overflowBytes = 0;
     std::uint32_t peakOverflowBytes = 0;
+    /// Latest parity payload, both parity heap reservations and peak since last configuration.
+    std::uint32_t bufferUsedBytes = 0;
+    std::uint32_t bufferReservedBytes = 0;
+    std::uint32_t bufferPeakBytes = 0;
+    std::uint32_t bufferLimitPerParity = 0;
     /// <summary>Packed per-vertex colors the GTE produced for the frame's first lit triangle.</summary>
     std::uint32_t litVertexColors[3] = {0, 0, 0};
     /// <summary>True once litVertexColors holds a sample from this frame.</summary>
@@ -146,6 +151,8 @@ class Ps1RasterRenderer final {
     bool SubmitAuthoredFrame(psyqo::GPU& gpu, psyqo::Color clearColor);
     void CancelAuthoredFrame();
 
+    /// Apply between frames only. A change retires both parities together after the last DMA read.
+    bool ConfigureBuffers(psyqo::GPU& gpu, const Ps1FrameProfile& profile, bool trim = false);
     const Ps1RenderStats& Stats() const { return m_stats; }
 
   private:

@@ -4,26 +4,26 @@
 
 namespace helengine::ps1 {
 
-/** A cached GP0 image upload, chained after the last camera. No atlas or texture-page reservation. */
+/// Fixed screen-space layout shared by both parities. The 4-bit atlas has one row of
+/// 5x7 glyphs, a transparent space, and a 16-word aligned CLUT on the last scanline.
 struct Ps1PerformancePanel {
     static constexpr unsigned Width = 104, Height = 37;
     static constexpr unsigned Left = 320 - 13 - Width, Top = 16;
-    static constexpr unsigned Words = 3 + Width * Height / 2;
-    static constexpr unsigned Padding = (16 - Words % 16) % 16;
+    static constexpr unsigned AtlasWords = 36, AtlasRows = 8;
+    static constexpr unsigned Cells = 3 + 3 + 5 + 8 + 15;
+    static constexpr char Alphabet[] = "0123456789FPSRAMKIBms|.-> ";
+    static_assert((sizeof(Alphabet) - 1) * 5 <= AtlasWords * 4);
+    static_assert(AtlasWords >= 15 + 16);
+    struct alignas(4) Atlas { std::uint16_t words[AtlasRows][AtlasWords]{}; };
 
-    std::uint32_t command = 0xa0000000;
-    std::uint32_t destination = 0;
-    std::uint32_t extent = Width | (Height << 16);
-    std::uint16_t pixels[Height][Width]{};
-    // PSYQo oversized DMA packets require a multiple of 16 words. GP0 zero is NOP.
-    std::uint32_t nop[Padding]{};
+    static constexpr unsigned PaletteOffset(unsigned x) { return (0u - x) & 15u; }
 
     static constexpr std::uint16_t Color(unsigned rgb) {
         return ((rgb >> 19) & 31) | ((rgb >> 6) & 992) | ((rgb << 7) & 31744);
     }
 
-    /** Each row is a five-bit mask, high bit on the left. Only the panel alphabet is needed. */
-    static const std::uint8_t* Glyph(char value) {
+    /// The caller supplies zeroed upload scratch. No CPU copy survives the upload.
+    static void BuildAtlas(Atlas& atlas, unsigned x) {
         static constexpr std::uint8_t glyphs[][7] = {
             {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
             {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
@@ -35,38 +35,36 @@ struct Ps1PerformancePanel {
             {0,0,26,21,21,21,21}, {0,0,15,16,14,1,30}, {4,4,4,4,4,4,4},
             {0,0,0,0,0,6,6}, {0,0,0,14,0,0,0}, {0,16,8,4,8,16,0}
         };
-        constexpr char alphabet[] = "0123456789FPSRAMKIBms|.->";
-        static_assert(sizeof(glyphs) / sizeof(glyphs[0]) == sizeof(alphabet) - 1);
-        for (unsigned i = 0; alphabet[i]; ++i) if (alphabet[i] == value) return glyphs[i];
-        return nullptr;
+        static_assert(sizeof(glyphs) / sizeof(glyphs[0]) == sizeof(Alphabet) - 2);
+        for (unsigned i = 0; i < sizeof(Alphabet) - 2; ++i) {
+            const unsigned ink = i >= 10 && i < 16 ? 1 : 2;
+            for (unsigned y = 0; y < 7; ++y) {
+                for (unsigned bit = 0; bit < 5; ++bit) {
+                    const unsigned u = 5 * i + bit;
+                    if (glyphs[i][y] & (16u >> bit)) atlas.words[y][u / 4] |= ink << (4 * (u % 4));
+                }
+            }
+        }
+        auto* palette = &atlas.words[7][PaletteOffset(x)];
+        palette[1] = Color(0x9fc3d1);
+        palette[2] = Color(0xffeed3);
     }
 
-    void Label(unsigned x, unsigned y, const char* text, std::uint16_t color) {
-        for (; *text; ++text, x += 6) {
-            const auto* glyph = Glyph(*text);
-            if (!glyph) continue;
-            for (unsigned row = 0; row < 7; ++row)
-                for (unsigned bit = 0; bit < 5; ++bit)
-                    if (glyph[row] & (16u >> bit)) pixels[y + row][x + bit] = color;
-        }
-    }
-
-    /** Only rebuild the packet for the idle parity, once per sample. */
-    void Paint(const Ps1FrameOverlayText& text, unsigned bufferY) {
-        destination = Left | ((Top + bufferY) << 16);
-        for (auto& row : pixels) {
-            row[0] = row[1] = Color(0x88c6ce);
-            for (unsigned x = 2; x < Width; ++x) row[x] = Color(0x10171e);
-        }
-        const auto label = Color(0x9fc3d1), value = Color(0xffeed3);
-        Label(8, 5, "FPS", label);
-        Label(8, 15, "RAM", label);
-        Label(68, 5, text.fps, value);
-        Label(50, 15, text.ram, value);
-        Label(8, 25, text.timing, value);
+    template<class Emit>
+    static void Layout(const Ps1FrameOverlayText& text, Emit emit) {
+        const auto line = [&](unsigned x, unsigned y, const char* label, unsigned count) {
+            for (unsigned n = 0; n < count; ++n) {
+                unsigned i = 0;
+                while (i < sizeof(Alphabet) - 2 && Alphabet[i] != label[n]) ++i;
+                emit(Left + x + n * 6, Top + y, i * 5);
+            }
+        };
+        line(8, 5, "FPS", 3);
+        line(8, 15, "RAM", 3);
+        line(68, 5, text.fps, sizeof(text.fps) - 1);
+        line(50, 15, text.ram, sizeof(text.ram) - 1);
+        line(8, 25, text.timing, sizeof(text.timing) - 1);
     }
 };
-
-static_assert(sizeof(Ps1PerformancePanel) % 64 == 0);
 
 }  // namespace helengine::ps1

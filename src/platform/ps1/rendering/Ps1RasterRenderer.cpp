@@ -49,6 +49,17 @@ bool Ps1RasterRenderer::ReclaimCompletedPackets(psyqo::GPU& gpu) {
     return m_overflowBudget.Bytes() == 0u;
 }
 
+bool Ps1RasterRenderer::ConfigureBuffers(psyqo::GPU& gpu, const Ps1FrameProfile& profile, bool trim) {
+    if (!profile.Valid() || m_authoredContext || m_contexts[0].IsBuilding() || m_contexts[1].IsBuilding()) return false;
+    if (!trim && profile == m_contexts[0].Profile()) return true;
+    for (auto& context : m_contexts)
+        if (!context.Configure(gpu, profile, trim)) return false;
+    m_stats.bufferPeakBytes = 0;
+    m_stats.bufferReservedBytes = 0;
+    m_stats.bufferUsedBytes = 0;
+    return true;
+}
+
 void Ps1RasterRenderer::Initialize() {
     m_initialized = true;
     m_sceneSequence = 0;
@@ -59,6 +70,7 @@ void Ps1RasterRenderer::ResetStats(std::uint16_t phaseX, std::uint16_t phaseY) {
     const std::uint32_t peakPacketCount = m_stats.peakPacketCount;
     const std::uint32_t peakHighWaterBytes = m_stats.peakHighWaterBytes;
     const std::uint32_t peakOverflowBytes = m_stats.peakOverflowBytes;
+    const auto bufferPeak = m_stats.bufferPeakBytes;
     m_stats = {};
     m_stats.phaseX = static_cast<std::uint16_t>(phaseX & (FullTurn - 1u));
     m_stats.phaseY = static_cast<std::uint16_t>(phaseY & (FullTurn - 1u));
@@ -66,6 +78,7 @@ void Ps1RasterRenderer::ResetStats(std::uint16_t phaseX, std::uint16_t phaseY) {
     m_stats.peakPacketCount = peakPacketCount;
     m_stats.peakHighWaterBytes = peakHighWaterBytes;
     m_stats.peakOverflowBytes = peakOverflowBytes;
+    m_stats.bufferPeakBytes = bufferPeak;
 }
 
 Ps1FrameContext* Ps1RasterRenderer::BeginContext(psyqo::GPU& gpu, std::uint32_t capacity, bool authoredOverflow) {
@@ -88,6 +101,10 @@ bool Ps1RasterRenderer::SubmitContext(psyqo::GPU& gpu, Ps1FrameContext& context,
     m_stats.packetCount = context.UsedPackets();
     m_stats.highWaterBytes = context.HighWaterBytes();
     m_stats.overflowBytes = context.OverflowBytes();
+    m_stats.bufferUsedBytes = context.UsedBytes();
+    m_stats.bufferReservedBytes = m_contexts[0].ReservedBytes() + m_contexts[1].ReservedBytes();
+    m_stats.bufferLimitPerParity = context.Profile().LimitBytes;
+    if (m_stats.bufferReservedBytes > m_stats.bufferPeakBytes) m_stats.bufferPeakBytes = m_stats.bufferReservedBytes;
     if (m_stats.overflowBytes > m_stats.peakOverflowBytes) m_stats.peakOverflowBytes = m_stats.overflowBytes;
     if (m_stats.packetCount > m_stats.peakPacketCount) m_stats.peakPacketCount = m_stats.packetCount;
     if (m_stats.highWaterBytes > m_stats.peakHighWaterBytes) m_stats.peakHighWaterBytes = m_stats.highWaterBytes;

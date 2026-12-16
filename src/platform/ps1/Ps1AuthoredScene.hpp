@@ -4,8 +4,9 @@
 
 #include "psyqo/simplepad.hh"
 #include "psyqo/scene.hh"
+#include "platform/ps1/Ps1ReferenceCapacity.hpp"
 #include "platform/ps1/rendering/Ps1RasterRenderer.hpp"
-#include "platform/ps1/rendering/Ps1PerformancePanel.hpp"
+#include "platform/ps1/rendering/Ps1FrameOverlayText.hpp"
 #if defined(PS1_SCENE_MODULES)
 #include "platform/ps1/modules/Ps1DiscSceneStartup.hpp"
 #endif
@@ -53,6 +54,8 @@ class Ps1AuthoredScene final : public psyqo::Scene {
     void ReportSceneState(const char* marker);
 
     Ps1RasterRenderer m_renderer;
+    bool m_retiringSceneBuffers = false;
+    Ps1ReferenceCapacity m_entities, m_meshes, m_ui, m_updates;
     psyqo::SimplePad m_pad;
     ::IContentStreamSource* m_contentSource = nullptr;
 #if defined(PS1_SCENE_MODULES)
@@ -92,8 +95,7 @@ class Ps1AuthoredScene final : public psyqo::Scene {
     std::uint64_t m_overlayDrawTotalUs = 0;
     std::uint32_t m_overlayFrames = 0;
     Ps1FrameOverlayText m_overlayText{};
-    psyqo::Fragments::SimpleFragment<Ps1PerformancePanel> m_panel[2];
-    bool m_panelDirty[2] = {true, true};
+    bool m_panelDirty = true;
     bool m_panelVisible = false;
 #if defined(PS1_CPU_PROFILE)
     Ps1CpuProfileSink* m_cpuProfileSink = nullptr;

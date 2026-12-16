@@ -11,6 +11,7 @@
 #include "ICamera.hpp"
 #include "IDrawable3D.hpp"
 #include "ObjectManager.hpp"
+#include "LoadedSceneRecord.hpp"
 #include "PlatformInfo.hpp"
 #include "RuntimeSceneCatalog.hpp"
 #include "SceneLoadMode.hpp"
@@ -28,7 +29,6 @@
 #include "platform/ps1/Ps1FrameDiagnostics.hpp"
 #include "runtime/runtime_startup_manifest.hpp"
 #if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
-#include "LoadedSceneRecord.hpp"
 #include "platform/ps1/profiling/Ps1BenchmarkRecorder.hpp"
 #endif
 #if defined(PS1_CPU_PROFILE)
@@ -67,6 +67,15 @@ int Milli(float value) {
     return static_cast<int>(value * 1000.0f);
 }
 
+/// A pointer vector uses the ordinary PSYQo heap. Probe the exact contiguous request before
+/// EASTL releases its old allocation. Core is single-threaded between frames.
+bool CanTrimReferences(unsigned bytes) {
+    void* block = psyqo_malloc(bytes);
+    if (!block) return false;
+    psyqo_free(block);
+    return true;
+}
+
 /// <summary>Longest update step accepted after a pause so one stalled frame cannot spin the scene.</summary>
 constexpr double kMaxDeltaSeconds = 0.1;
 
@@ -94,6 +103,7 @@ bool EmitBenchmarkLine(void*, const char* line) {
 }  // namespace
 
 Ps1AuthoredScene::~Ps1AuthoredScene() {
+    if (m_render2D) m_render2D->ReleasePerformancePanel();
     if (m_core != nullptr) { m_core->Dispose(); delete m_core; m_core = nullptr; }
 #if defined(PS1_CD_BENCHMARK)
     delete m_discBenchmark;
@@ -273,6 +283,20 @@ void Ps1AuthoredScene::frame() {
     // Previous flip dispatched the chain. Retire its DMA storage before Core can
     // update/load/retire scenes, so packet overflow never occupies their heap.
     psyqo::Kernel::assert(m_renderer.ReclaimCompletedPackets(gpu()), "PS1_PACKET_RECLAIM_FAILED");
+    auto* bufferScenes = m_core->get_SceneManager();
+    const bool retiring = bufferScenes->get_IsSceneTransitionActive() || bufferScenes->get_HasPendingSceneOperations();
+    if (retiring && !m_retiringSceneBuffers) {
+        psyqo::Kernel::assert(m_renderer.ConfigureBuffers(gpu(), {}, true), "PS1_BUFFER_RETIRE_FAILED");
+        psyqo::Kernel::assert(m_render2D->BeginStagingFrame({}, true), "PS1_STAGING_RETIRE_FAILED");
+    }
+    m_retiringSceneBuffers = retiring;
+    if (!retiring) {
+        auto* objects = m_core->get_ObjectManager();
+        m_entities.Observe(*objects->get_Entities(), CanTrimReferences);
+        m_meshes.Observe(*objects->get_Drawables3D(), CanTrimReferences);
+        m_ui.Observe(*objects->get_Drawables2D(), CanTrimReferences);
+        m_updates.Observe(*objects->get_Updateables(), CanTrimReferences);
+    }
     const std::uint64_t betweenFrameUs = m_frameSequence != 0 ? frameStartUs - m_lastFrameEndUs : 0u;
     m_betweenFramesTotalUs += betweenFrameUs;
     // Each frame() should follow exactly one VBlank; count every extra VBlank as a missed frame.
@@ -336,6 +360,15 @@ void Ps1AuthoredScene::frame() {
     const std::uint64_t benchmarkBoundaryEnd = he_cpp_custom::MonotonicMicroseconds();
 #endif
     MarkFrameStage(Ps1FrameStage::BoundaryAfter);
+    // Last loaded scene owns the shared frame budget, including any additive passes.
+    auto* bufferRecords = bufferScenes->get_LoadedScenes();
+    Ps1FrameProfile profile{};
+    if (ResolvePs1FrameProfile && bufferRecords && bufferRecords->get_Count() > 0) {
+        auto* record = bufferRecords->get_Item(bufferRecords->get_Count() - 1);
+        ResolvePs1FrameProfile(record->get_SceneId().c_str(), profile);
+    }
+    psyqo::Kernel::assert(m_renderer.ConfigureBuffers(gpu(), profile), "PS1_BUFFER_PROFILE_INVALID");
+    psyqo::Kernel::assert(m_render2D->BeginStagingFrame(profile), "PS1_STAGING_PROFILE_INVALID");
     const std::uint64_t boundaryEndUs = he_cpp_custom::MonotonicMicroseconds();
     auto* cameras = m_core->get_ObjectManager()->get_Cameras();
     const bool waitingForTransitionCamera = boundaryDeferred || WaitForSceneTransitionCamera(
@@ -383,16 +416,12 @@ void Ps1AuthoredScene::frame() {
             m_overlayWindowStartUs = frameStartUs;
             m_overlayUpdateTotalUs = m_overlayDrawTotalUs = m_overlayFrames = 0;
             m_overlayText = {};
-            m_panelDirty[0] = m_panelDirty[1] = true;
+            m_panelDirty = true;
         }
-        const unsigned parity = gpu().getParity();
-        if (m_panelDirty[parity]) {
-            psyqo::Prim::FastFill clear;
-            gpu().getNextClear(clear);
-            m_panel[parity].primitive.Paint(m_overlayText, clear.rect.pos.y);
-            m_panelDirty[parity] = false;
-        }
-        gpu().chain(m_panel[parity]);
+        m_render2D->DrawPerformancePanel(m_overlayText, m_panelDirty);
+        m_panelDirty = false;
+    } else if (m_panelVisible) {
+        m_render2D->ReleasePerformancePanel();
     }
     m_panelVisible = showPanel;
 #if defined(PS1_BENCHMARK_BASELINE) || defined(PS1_BENCHMARK_TRACE)
@@ -431,7 +460,7 @@ void Ps1AuthoredScene::frame() {
         const Ps1FrameOverlaySample sample{m_overlayFrames, m_lastFrameEndUs - m_overlayWindowStartUs,
                                            m_overlayUpdateTotalUs, m_overlayDrawTotalUs, (bytes + 1023u) / 1024u};
         psyqo::Kernel::assert(TryFormatFrameOverlayText(sample, m_overlayText), "PS1_PANEL_INVALID_SAMPLE");
-        m_panelDirty[0] = m_panelDirty[1] = true;
+        m_panelDirty = true;
         m_overlayWindowStartUs = m_lastFrameEndUs;
         m_overlayUpdateTotalUs = 0;
         m_overlayDrawTotalUs = 0;
@@ -486,6 +515,12 @@ void Ps1AuthoredScene::frame() {
                           static_cast<unsigned>(Ps1PacketOverflowBudget::LimitBytes),
                           static_cast<unsigned>(Ps1FrameContext::TriangleCapacity),
                           static_cast<unsigned>(Ps1FrameContext::GouraudCapacity));
+        ramsyscall_printf("PS1_BUFFERS used_current=%u reserved_both=%u peak_both=%u limit_each=%u context_each=%u\n",
+                          stats.bufferUsedBytes, stats.bufferReservedBytes, stats.bufferPeakBytes,
+                          stats.bufferLimitPerParity, unsigned(sizeof(Ps1FrameContext)));
+        ramsyscall_printf("PS1_STAGING reserved=%u peak=%u slots=%u labels=%u limit=%u\n",
+                          m_render2D->StagingReservedBytes(), m_render2D->StagingPeakBytes(),
+                          m_render2D->StagingSlots(), m_render2D->CachedLabels(), profile.UiStagingBytes);
         const Ps1ScreenRect& viewport = m_render2D->LastViewport();
         ramsyscall_printf("PS1_AUTHORED_UI sprites=%u shapes=%u texts=%u glyph_quads=%u shape_triangles_requested=%u skipped_text=%u submitted_sprites=%u submitted_triangles=%u viewport=%d,%d,%d,%d ui_y=%d,%d sprite_y=%d,%d shape_y=%d,%d text_y=%d,%d failure=%s\n",
                           static_cast<unsigned>(m_render2D->LastVisitedSprites()),

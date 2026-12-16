@@ -38,9 +38,9 @@ template<class Fragment> class Ps1PacketOverflow final {
     };
     static constexpr std::uint32_t ChunkBytes = (sizeof(Chunk) + 8u + 7u) & ~7u;
 
-    Fragment* Reserve(Ps1PacketOverflowBudget& budget) {
+    Fragment* Reserve(Ps1PacketOverflowBudget& budget, unsigned remaining = Ps1PacketOverflowBudget::LimitBytes) {
         if (m_tail == nullptr || m_tail->Used == ChunkCapacity) {
-            if (!budget.Acquire(ChunkBytes)) return nullptr;
+            if (remaining < ChunkBytes || !budget.Acquire(ChunkBytes)) return nullptr;
             void* allocation = psyqo_malloc(sizeof(Chunk));
             if (allocation == nullptr) { budget.Release(ChunkBytes); return nullptr; }
             auto* chunk = new (allocation) Chunk();

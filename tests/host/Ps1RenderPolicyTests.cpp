@@ -110,22 +110,42 @@ void TestFrameOverlayText() {
     assert(std::strcmp(text.ram, "1315 KIB") == 0);
     assert(std::strcmp(text.timing, "  3.7ms| 31.8ms") == 0);
     using Panel = helengine::ps1::Ps1PerformancePanel;
-    Panel panel{};
-    panel.Paint(text, 0);
-    assert(panel.destination == (203u | (16u << 16)));
-    assert(panel.pixels[0][1] == Panel::Color(0x88c6ce));
-    assert(panel.pixels[0][2] == Panel::Color(0x10171e));
-    assert(panel.pixels[5][8] == Panel::Color(0x9fc3d1));
-    assert(panel.pixels[25][52] == Panel::Color(0xffeed3));
+    static_assert(sizeof(Panel::Atlas) == 576);
+    for (unsigned x = 0; x + Panel::AtlasWords <= 64; ++x) {
+        Panel::Atlas atlas{};
+        Panel::BuildAtlas(atlas, x);
+        const auto palette = Panel::PaletteOffset(x);
+        assert((x + palette) % 16 == 0 && palette + 16 <= Panel::AtlasWords);
+        assert(atlas.words[7][palette] == 0);
+        assert(atlas.words[7][palette + 1] == Panel::Color(0x9fc3d1));
+        assert(atlas.words[7][palette + 2] == Panel::Color(0xffeed3));
+        const auto ink = [&](unsigned u, unsigned y) { return (atlas.words[y][u / 4] >> (4 * (u % 4))) & 15; };
+        unsigned count = 0;
+        Panel::Layout(text, [&](unsigned px, unsigned py, unsigned u) {
+            assert(px >= Panel::Left && px + 5 <= Panel::Left + Panel::Width);
+            assert(py >= Panel::Top && py + 7 <= Panel::Top + Panel::Height);
+            assert(x * 4 + u + 5 <= 256);
+            if (count == 0) assert(px == 211 && py == 21 && ink(u, 0) == 1);
+            if (count == 6) {
+                for (unsigned i = 0; i < 5; ++i)
+                    for (unsigned j = 0; j < 7; ++j) assert(ink(u + i, j) == 0);
+            }
+            if (count == 26) assert(px == 253 && py == 41 && ink(u + 2, 0) == 2);
+            ++count;
+        });
+        assert(count == Panel::Cells);
+    }
     assert(helengine::ps1::TryFormatFrameOverlayText({1, 1100000, 123450, 1000000, 8192}, text));
     assert(std::strcmp(text.timing, "123.5ms| >999ms") == 0);
     assert(helengine::ps1::TryFormatFrameOverlayText({30, 500000, 0, 1500, 998}, text));
     assert(std::strcmp(text.fps, " 60.0") == 0);
     assert(std::strcmp(text.ram, " 998 KIB") == 0);
     assert(std::strcmp(text.timing, "  0.0ms|  0.1ms") == 0);
-    panel.Paint(text, 256);
-    assert(panel.destination == (203u | (272u << 16)));
-    assert(panel.pixels[25][52] == Panel::Color(0xffeed3));
+    unsigned position = 0;
+    Panel::Layout(text, [&](unsigned px, unsigned py, unsigned u) {
+        if (position++ == 26) assert(px == 253 && py == 41 && Panel::Alphabet[u / 5] == '|');
+    });
+    assert(position == Panel::Cells);
     assert(!helengine::ps1::TryFormatFrameOverlayText({0, 500000, 0, 0, 1024}, text));
     assert(!helengine::ps1::TryFormatFrameOverlayText({1, 0, 0, 0, 1024}, text));
     assert(!helengine::ps1::TryFormatFrameOverlayText({1, 500000, 0, 0, 10000}, text));

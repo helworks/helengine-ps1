@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/ps1/rendering/Ps1PacketBudget.hpp"
+#include "platform/ps1/rendering/Ps1FramePages.hpp"
 #include "platform/ps1/rendering/Ps1PacketOverflow.hpp"
 #include "psyqo/fragments.hh"
 #include "psyqo/gpu.hh"
@@ -75,6 +76,16 @@ class Ps1FrameContext final {
                Ps1PacketOverflowBudget* overflow = nullptr);
     /** Called at native frame entry, after the preceding flip dispatched this chain. */
     bool ReclaimCompletedPackets(psyqo::GPU& gpu);
+    /// Apply a scene or live change between frames. Old packet addresses are retired only after DMA.
+    bool Configure(psyqo::GPU& gpu, const Ps1FrameProfile& profile, bool forceTrim = false);
+    unsigned ReservedBytes() const { return m_reservedBytes + OverflowBytes(); }
+    /// Dynamic payload only. The first OT and clear commands reside in the context itself.
+    unsigned UsedBytes() const {
+        return HighWaterBytes() - m_cameraCount * sizeof(ClearFragment) + (m_cameraCount - 1) * sizeof(m_table);
+    }
+    unsigned TexturedSlots() const { return m_textured.Capacity(); }
+    unsigned CameraSlots() const { return 1u + m_extraTables.Capacity(); }
+    const Ps1FrameProfile& Profile() const { return m_profile; }
     std::uint32_t OverflowBytes() const { return m_extraTriangles.Bytes() + m_extraGouraud.Bytes(); }
     /** Starts the next camera segment, keeping prior packets alive until the GPU fence. */
     bool BeginCamera(bool clearEnabled, psyqo::Color clearColor);
@@ -96,7 +107,7 @@ class Ps1FrameContext final {
     unsigned AppendTexturedQuads(const Packet* const* order, unsigned count, Writer&& write) {
         if (m_state != State::Building) return 0;
         const unsigned start = m_texturedReservedCount;
-        const unsigned available = TexturedQuadCapacity - start;
+        const unsigned available = m_profile.Textured - start;
         const unsigned limit = count < available ? count : available;
         auto& table = CameraTable();
         unsigned emitted = 0;
@@ -106,20 +117,21 @@ class Ps1FrameContext final {
             if (!packet || packet->Bucket >= 256u) break;
             // Reserving a triangle clears the source and revision. A matching
             // source therefore also proves that the quad member is active.
+            if (!m_textured.Ensure(slot, m_reservedBytes, Remaining())) break;
             const auto revision = packet->PacketRevision;
-            if (m_texturedCacheSources[slot] != packet || !revision ||
-                m_texturedCacheRevisions[slot] != revision) {
+            if (m_textured[slot].Source != packet || !revision ||
+                m_textured[slot].Revision != revision) {
                 if (!packet->IsTextured() || !packet->Texture) break;
-                if (m_texturedTriangleKind[slot]) {
-                    new (&m_texturedSlots[slot].Quad) TexturedQuadFragment();
-                    m_texturedTriangleKind[slot] = false;
+                if (m_textured[slot].Triangle) {
+                    new (&m_textured[slot].Packet.Quad) TexturedQuadFragment();
+                    m_textured[slot].Triangle = false;
                 }
-                write(m_texturedSlots[slot].Quad.primitive, *packet);
-                m_texturedCacheSources[slot] = revision ? packet : nullptr;
-                m_texturedCacheRevisions[slot] = revision;
+                write(m_textured[slot].Packet.Quad.primitive, *packet);
+                m_textured[slot].Source = revision ? packet : nullptr;
+                m_textured[slot].Revision = revision;
             }
-            table.insert(m_texturedSlots[slot].Quad, packet->Bucket);
-            m_texturedInserted[slot] = 1;
+            table.insert(m_textured[slot].Packet.Quad, packet->Bucket);
+            m_textured[slot].Inserted = 1;
         }
         m_texturedReservedCount = static_cast<std::uint16_t>(start + emitted);
         m_texturedInsertedCount = static_cast<std::uint16_t>(m_texturedInsertedCount + emitted);
@@ -148,10 +160,8 @@ class Ps1FrameContext final {
     std::uint32_t LastSubmissionSequence() const { return m_lastSubmissionSequence; }
     std::uint32_t Capacity() const { return m_budgetCapacity; }
     bool GuardsIntact() const {
-        return m_packetGuardBefore == PacketGuardValue && m_packetGuardAfter == PacketGuardValue &&
-               m_gouraudGuardAfter == PacketGuardValue && m_uiGuardBefore == PacketGuardValue &&
-               m_uiGuardAfter == PacketGuardValue && m_texturedGuardBefore == PacketGuardValue &&
-               m_texturedGuardAfter == PacketGuardValue &&
+        return m_flat.GuardsIntact() && m_lit.GuardsIntact() && m_ui.GuardsIntact() &&
+               m_textured.GuardsIntact() && m_extraTables.GuardsIntact() &&
                m_extraTriangles.GuardsIntact() && m_extraGouraud.GuardsIntact();
     }
     bool IsBuilding() const { return m_state == State::Building; }
@@ -163,7 +173,22 @@ class Ps1FrameContext final {
     /** Selects the persistent ordering table belonging to the current camera pass. */
     psyqo::OrderingTable<512>& CameraTable() { return m_cameraIndex == 0 ? m_table : m_extraTables[m_cameraIndex - 1]; }
 
-    static constexpr std::uint32_t PacketGuardValue = 0x50534744;
+    template<class Fragment> struct Slot {
+        Fragment Packet;
+        bool Inserted = false;
+    };
+    struct TextureEntry {
+        TexturedSlot Packet;
+        bool Triangle = false;
+        bool Inserted = false;
+        const void* Source = nullptr;
+        unsigned Revision = 0;
+    };
+    Ps1FrameProfile m_profile{};
+    unsigned m_reservedBytes = 0;
+    bool m_pendingReclaim = false;
+    unsigned Remaining() const { return m_profile.LimitBytes - ReservedBytes(); }
+    void ReleasePages();
 
     Ps1PacketOverflowBudget* m_overflowBudget = nullptr;
     Ps1PacketOverflow<TriangleFragment> m_extraTriangles;
@@ -182,37 +207,23 @@ class Ps1FrameContext final {
 #endif
     psyqo::OrderingTable<512> m_table;
     /** Separate tables preserve camera order when cameras reuse depth/UI buckets. */
-    psyqo::OrderingTable<512> m_extraTables[CameraCapacity - 1];
+    Ps1FramePages<psyqo::OrderingTable<512>, 1, CameraCapacity - 1> m_extraTables;
     ClearFragment m_extraClears[CameraCapacity - 1];
     psyqo::Color m_cameraColors[CameraCapacity]{};
     bool m_cameraClearEnabled[CameraCapacity]{};
     unsigned m_cameraCount = 1;
     unsigned m_cameraIndex = 0;
     bool m_explicitCameras = false;
-    std::uint32_t m_packetGuardBefore = PacketGuardValue;
-    TriangleFragment m_triangles[TriangleCapacity];
-    std::uint32_t m_packetGuardAfter = PacketGuardValue;
-    GouraudFragment m_gouraud[GouraudCapacity];
-    std::uint32_t m_gouraudGuardAfter = PacketGuardValue;
+    Ps1FramePages<Slot<TriangleFragment>, 32, TriangleCapacity> m_flat;
+    Ps1FramePages<Slot<GouraudFragment>, 32, GouraudCapacity> m_lit;
+    Ps1FramePages<Slot<UiTriangleFragment>, 32, UiTriangleCapacity> m_ui;
+    Ps1FramePages<TextureEntry, 32, TexturedQuadCapacity> m_textured;
     std::uint16_t m_gouraudReservedCount = 0;
     std::uint16_t m_gouraudInsertedCount = 0;
-    std::uint32_t m_uiGuardBefore = PacketGuardValue;
-    UiTriangleFragment m_uiTriangles[UiTriangleCapacity];
-    std::uint32_t m_uiGuardAfter = PacketGuardValue;
     std::uint16_t m_uiReservedCount = 0;
     std::uint16_t m_uiInsertedCount = 0;
-    std::uint32_t m_texturedGuardBefore = PacketGuardValue;
-    TexturedSlot m_texturedSlots[TexturedQuadCapacity];
-    bool m_texturedTriangleKind[TexturedQuadCapacity]{};
-    std::uint32_t m_texturedGuardAfter = PacketGuardValue;
     std::uint16_t m_texturedReservedCount = 0;
     std::uint16_t m_texturedInsertedCount = 0;
-    std::uint8_t m_inserted[TriangleCapacity]{};
-    std::uint8_t m_gouraudInserted[GouraudCapacity]{};
-    std::uint8_t m_uiInserted[UiTriangleCapacity]{};
-    std::uint8_t m_texturedInserted[TexturedQuadCapacity]{};
-    const void* m_texturedCacheSources[TexturedQuadCapacity]{};
-    std::uint32_t m_texturedCacheRevisions[TexturedQuadCapacity]{};
 };
 
 }  // namespace helengine::ps1

@@ -1,4 +1,9 @@
 #include "platform/ps1/Ps1RenderManager2D.hpp"
+#include "platform/ps1/rendering/Ps1PerformancePanel.hpp"
+#include "psyqo/primitives/control.hh"
+#include "psyqo/primitives/rectangles.hh"
+#include "psyqo/primitives/sprites.hh"
+#include <new>
 #include "Batch2DGeometry.hpp"
 #include "SpriteQuad2D.hpp"
 #include "platform/ps1/rendering/Ps1TextLineCache.hpp"
@@ -183,6 +188,86 @@ std::uint8_t MapCoreRoundedCorners(std::uint8_t coreCorners) {
 
 }  // namespace
 
+// Screen-space sprites follow the last camera. PSYQo's drawing offset selects the
+// back buffer. Only the idle parity's packet may change while DMA reads the other.
+struct Ps1RenderManager2D::PanelSprites {
+    using Panel = Ps1PerformancePanel;
+    struct Packet {
+        psyqo::Prim::Rectangle background, stripe;
+        psyqo::Prim::TPage page;
+        psyqo::Prim::Sprite cells[Panel::Cells];
+        std::uint32_t nop = 0; // PSYQo normal DMA uses blocks of 16 words.
+    };
+    static_assert(sizeof(Packet) == 144 * sizeof(std::uint32_t));
+    psyqo::Fragments::SimpleFragment<Packet> packets[2];
+    std::uint16_t x, y;
+    bool dirty[2] = {true, true};
+
+    void Build(Packet& packet, const Ps1FrameOverlayText& text) const {
+        packet.background.setColor(psyqo::Color{{.r = 0x10, .g = 0x17, .b = 0x1e}});
+        packet.stripe.setColor(psyqo::Color{{.r = 0x88, .g = 0xc6, .b = 0xce}});
+        packet.background.position = {{.x = Panel::Left, .y = Panel::Top}};
+        packet.stripe.position = packet.background.position;
+        packet.background.size = {{.w = Panel::Width, .h = Panel::Height}};
+        packet.stripe.size = {{.w = 2, .h = Panel::Height}};
+        packet.page.attr.setPageX(x / 64).setPageY(y / 256).set(psyqo::Prim::TPageAttr::Tex4Bits);
+        const psyqo::PrimPieces::ClutIndex clut((x + Panel::PaletteOffset(x)) / 16, y + 7);
+        unsigned n = 0;
+        Panel::Layout(text, [&](unsigned px, unsigned py, unsigned u) {
+            auto& sprite = packet.cells[n++];
+            sprite.position = {{.x = static_cast<std::int16_t>(px), .y = static_cast<std::int16_t>(py)}};
+            sprite.size = {{.w = 5, .h = 7}};
+            sprite.texInfo = {static_cast<std::uint8_t>((x % 64) * 4 + u), static_cast<std::uint8_t>(y % 256), clut};
+        });
+    }
+};
+
+void Ps1RenderManager2D::DrawPerformancePanel(const Ps1FrameOverlayText& text, bool changed) {
+    using Panel = Ps1PerformancePanel;
+    if (PanelUnavailable) return;
+    if (!PanelCache) {
+        void* memory = psyqo_malloc(sizeof(PanelSprites));
+        std::uint16_t x, y;
+        if (!memory || !VramAllocator.TryAllocateWithinHorizontalPage(Panel::AtlasWords, Panel::AtlasRows, 4, x, y)) {
+            if (memory) psyqo_free(memory);
+            PanelUnavailable = true;
+            ramsyscall_printf("PS1_PANEL_UNAVAILABLE ram=%u vram=%u\n", sizeof(PanelSprites), VramAllocator.UsedWords());
+            return;
+        }
+        PanelCache = new (memory) PanelSprites();
+        PanelCache->x = x;
+        PanelCache->y = y;
+        Panel::Atlas atlas{};
+        Panel::BuildAtlas(atlas, x);
+        psyqo::Rect region;
+        region.pos = {{.x = static_cast<std::int16_t>(x), .y = static_cast<std::int16_t>(y)}};
+        region.size = {{.w = Panel::AtlasWords, .h = Panel::AtlasRows}};
+        WaitForTextureUpload(Gpu);
+        Gpu.uploadToVRAM(&atlas.words[0][0], region);
+        publishVram(VramAllocator);
+    }
+    if (changed) PanelCache->dirty[0] = PanelCache->dirty[1] = true;
+    const unsigned parity = Gpu.getParity();
+    auto& fragment = PanelCache->packets[parity];
+    if (PanelCache->dirty[parity]) {
+        PanelCache->Build(fragment.primitive, text);
+        PanelCache->dirty[parity] = false;
+    }
+    Gpu.chain(fragment);
+}
+
+void Ps1RenderManager2D::ReleasePerformancePanel() {
+    PanelUnavailable = false;
+    if (!PanelCache) return;
+    Gpu.waitChainIdle();
+    if (!VramAllocator.Release(PanelCache->x, PanelCache->y, Ps1PerformancePanel::AtlasWords, Ps1PerformancePanel::AtlasRows))
+        he_cpp_custom::Fail("PS1 panel atlas ownership mismatch");
+    PanelCache->~PanelSprites();
+    psyqo_free(PanelCache);
+    PanelCache = nullptr;
+    publishVram(VramAllocator);
+}
+
 Ps1RenderManager2D::Ps1RenderManager2D(psyqo::GPU& gpu, Ps1RasterRenderer& renderer)
     : Gpu(gpu), Renderer(renderer) {}
 
@@ -216,6 +301,43 @@ void Ps1RenderManager2D::Reject(const char* marker) {
     if (FailureMarker == nullptr) FailureMarker = marker;
 }
 
+void Ps1RenderManager2D::TrackStagingPeak() {
+    if (StagingBytes > StagingPeak) StagingPeak = StagingBytes;
+}
+
+Ps1RenderManager2D::PendingUiDrawable* Ps1RenderManager2D::ReserveStagingSlot() {
+    if (!Pending.Ensure(Staged, StagingBytes, StagingLimit - StagingBytes)) {
+        Reject("PS1_UI_STAGING_EXHAUSTED");
+        return nullptr;
+    }
+    TrackStagingPeak();
+    auto* slot = &Pending[Staged++];
+    if (Staged > FrameStaged) FrameStaged = Staged;
+    return slot;
+}
+
+bool Ps1RenderManager2D::BeginStagingFrame(const Ps1FrameProfile& profile, bool retire) {
+    if (QueueOpen || !profile.Valid() || !Pending.GuardsIntact() || !TextCache.GuardsIntact()) return false;
+    if (retire || profile.UiStagingBytes != StagingLimit || profile.CachedLabels != LabelLimit) {
+        MovingOwner = nullptr;
+        ValidatedQueue = nullptr;
+        TextCache.Trim(0, StagingBytes);
+        Pending.Trim(0, StagingBytes);
+        StagingPeak = NextTextCache = 0;
+        StagingLimit = profile.UiStagingBytes;
+        LabelLimit = profile.CachedLabels;
+    } else {
+        if (Pending.ShouldTrim(FrameStaged, profile.IdleSubmissions)) Pending.Trim(FrameStaged, StagingBytes);
+        if (TextCache.ShouldTrim(FrameLabels, profile.IdleSubmissions)) {
+            MovingOwner = nullptr;
+            TextCache.Trim(FrameLabels, StagingBytes);
+            NextTextCache = 0;
+        }
+    }
+    FrameStaged = FrameLabels = 0;
+    return true;
+}
+
 bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
 #if defined(PS1_CPU_PROFILE)
     ScopedNativeStage totalSample(CpuProfile, Ps1CpuProfileSink::UiDrawQueue);
@@ -226,6 +348,7 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
     VisitedTexts = 0;
     QueuedGlyphQuads = 0;
     RequestedShapeTriangles = 0;
+    Staged = 0;
     PendingCount = 0;
     HasUiBounds = false;
     UiMinY = 0;
@@ -236,7 +359,7 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
     UiTextDrawUs = UiSpriteDrawUs = UiShapeDrawUs = UiSpriteGeometryUs = 0;
     UiSpritePacketUs = UiShapePacketUs = 0;
 #endif
-    for (CachedText& cached : TextCache) cached.InFrame = false;
+    for (unsigned i = 0; i < TextCache.Capacity(); ++i) TextCache[i].InFrame = false;
     PendingShapes = 0;
     PendingSprites = 0;
     FailureMarker = nullptr;
@@ -315,6 +438,7 @@ bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
 }
 
 bool Ps1RenderManager2D::DrawDebugBuildIndicator() {
+    Staged = 0;
     PendingCount = PendingShapes = PendingSprites = 0;
     FailureMarker = nullptr;
     return AppendDebugBuildIndicator() && FlushPendingInVisitOrder();
@@ -423,8 +547,10 @@ bool Ps1RenderManager2D::AppendPending(const PendingUiDrawable& drawable) {
         }
         ++PendingShapes;
     }
-    Pending[PendingCount] = drawable;
-    PendingOrder[PendingCount] = &Pending[PendingCount];
+    auto* slot = ReserveStagingSlot();
+    if (!slot) return false;
+    *slot = drawable;
+    PendingOrder[PendingCount] = slot;
     IncludeBounds(drawable);
     ++PendingCount;
     return true;
@@ -467,6 +593,8 @@ bool Ps1RenderManager2D::AppendCachedText(CachedText& cached) {
     PendingCount = static_cast<std::uint16_t>(PendingCount + cached.Count);
     PendingSprites = static_cast<std::uint16_t>(PendingSprites + cached.Count);
     QueuedGlyphQuads = static_cast<std::uint16_t>(QueuedGlyphQuads + cached.Count);
+    const unsigned end = TextCache.Index(&cached, TextCache.Capacity()) + 1;
+    if (end > FrameLabels) FrameLabels = end;
     cached.InFrame = true;
     if (cached.Count != 0) IncludeBounds(PendingKind::Text, cached.MinY, cached.MaxY);
     return true;
@@ -809,7 +937,8 @@ void Ps1RenderManager2D::ReleaseTexture(::RuntimeTexture* texture) {
     publishVram(VramAllocator);
     GlyphCache.Invalidate();
     MovingOwner = nullptr;
-    for (CachedText& cached : TextCache) if (cached.Texture == texture) cached.Drawable = nullptr;
+    for (unsigned i = 0; i < TextCache.Capacity(); ++i)
+        if (TextCache[i].Texture == texture) TextCache[i].Drawable = nullptr;
     texture->Dispose();
     delete texture;
     MarkFrameStage(Ps1FrameStage::ReleaseAfter);
@@ -891,7 +1020,9 @@ void Ps1RenderManager2D::DrawRoundedRect(::IRoundedRectDrawable2D* shape) {
         const bool isFill = i < fillCount;
         const std::uint8_t alpha = isFill ? fill.W : border.W;
         if (alpha == 0) continue;
-        PendingUiDrawable& pending = Pending[PendingCount];
+        auto* slot = ReserveStagingSlot();
+        if (!slot) return;
+        PendingUiDrawable& pending = *slot;
         PendingOrder[PendingCount++] = &pending;
         pending.Kind = PendingKind::Shape;
         pending.PacketRevision = 0;
@@ -1055,8 +1186,8 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         return;
     }
     CachedText* cached = nullptr;
-    for (CachedText& entry : TextCache) {
-        if (entry.Drawable == text) { cached = &entry; break; }
+    for (unsigned i = 0; i < TextCache.Capacity(); ++i) {
+        if (TextCache[i].Drawable == text) { cached = &TextCache[i]; break; }
     }
     // Only the counted prefix of each scratch array is read or copied.
     const ::Component* clipComponents[64];
@@ -1267,16 +1398,23 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
                              (static_cast<std::uint32_t>(c.Z) << 16u) | (static_cast<std::uint32_t>(c.W) << 24u);
     }
     if (cached == nullptr) {
-        for (CachedText& entry : TextCache) {
+        for (unsigned i = 0; i < TextCache.Capacity(); ++i) {
+            CachedText& entry = TextCache[i];
             if (entry.Drawable == nullptr && !entry.InFrame) { cached = &entry; break; }
         }
     }
+    // Cache entries are optional. Keep the normal layout path available on a miss.
+    const unsigned next = TextCache.Capacity();
+    if (!cached && next < LabelLimit && TextCache.Ensure(next, StagingBytes, StagingLimit - StagingBytes)) {
+        cached = &TextCache[next];
+        TrackStagingPeak();
+    }
     if (cached == nullptr) {
-        for (std::uint8_t i = 0; i < TextCacheCapacity; ++i) {
-            CachedText& entry = TextCache[(NextTextCache + i) % TextCacheCapacity];
+        for (unsigned i = 0; i < TextCache.Capacity(); ++i) {
+            CachedText& entry = TextCache[(NextTextCache + i) % TextCache.Capacity()];
             if (!entry.InFrame) {
                 cached = &entry;
-                NextTextCache = static_cast<std::uint8_t>((NextTextCache + i + 1u) % TextCacheCapacity);
+                NextTextCache = static_cast<std::uint8_t>((NextTextCache + i + 1u) % TextCache.Capacity());
                 break;
             }
         }
@@ -1361,9 +1499,10 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         const Ps1TextLineStyle style{static_cast<float>(originX), static_cast<float>(originY),
             lineHeight, spaceWidth, fontScale, static_cast<float>(size.X), alignment,
             width, height, ActiveViewport, clipRect};
-        if (TryUpdatePs1TextLines(cached->Content.data(), cached->Content.size(), content.data(), content.size(),
+        // The line editor requires contiguous scratch. A larger edit uses normal layout.
+        if (Staged < Pending.Capacity() && TryUpdatePs1TextLines(cached->Content.data(), cached->Content.size(), content.data(), content.size(),
                                   style, lookup, cached->Quads, cached->Count, cached->MinY, cached->MaxY,
-                                  Pending + PendingCount, PendingUiCapacity - PendingCount, AllocatePacketRevision())) {
+                                  &Pending[Staged], StagingPage - (Staged % StagingPage), AllocatePacketRevision())) {
             cached->Content = content;
             contentMatches = true;
         }
@@ -1440,9 +1579,11 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
                 if (vertex.y < cached->MinY) cached->MinY = vertex.y;
                 if (vertex.y > cached->MaxY) cached->MaxY = vertex.y;
             }
-            cached->Quads[i] = Pending[pendingStart + i];
+            cached->Quads[i] = *PendingOrder[pendingStart + i];
             cached->Quads[i].PacketRevision = revision;
         }
+        const unsigned end = TextCache.Index(cached, TextCache.Capacity()) + 1;
+        if (end > FrameLabels) FrameLabels = end;
         cached->InFrame = true;
     }
     if (!laidOut && FailureMarker == nullptr) {

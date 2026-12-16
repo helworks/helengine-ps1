@@ -24,6 +24,7 @@ class IClipRegion2D;
 namespace helengine::ps1 {
 
 class Ps1RuntimeTexture;
+struct Ps1FrameOverlayText;
 #if defined(PS1_CPU_PROFILE)
 class Ps1CpuProfileSink;
 #endif
@@ -39,9 +40,18 @@ public:
     /// <param name="gpu">GPU used for the VRAM uploads.</param>
     Ps1RenderManager2D(psyqo::GPU& gpu, Ps1RasterRenderer& renderer);
 
+    /// Only call between frames. Pending CPU geometry has been copied into stable GPU packets.
+    bool BeginStagingFrame(const Ps1FrameProfile& profile, bool retire = false);
+    unsigned StagingReservedBytes() const { return StagingBytes; }
+    unsigned StagingPeakBytes() const { return StagingPeak; }
+    unsigned StagingSlots() const { return Pending.Capacity(); }
+    unsigned CachedLabels() const { return TextCache.Capacity(); }
+
     bool DrawQueue(::ICamera* camera, bool finalCamera = false);
     /// Submits only the final engine overlay when the frame has no camera queue.
     bool DrawDebugBuildIndicator();
+    void DrawPerformancePanel(const Ps1FrameOverlayText& text, bool changed);
+    void ReleasePerformancePanel();
 #if defined(PS1_CPU_PROFILE)
     void SetCpuProfileSink(Ps1CpuProfileSink* sink) { CpuProfile = sink; }
 #endif
@@ -164,6 +174,9 @@ private:
     psyqo::GPU& Gpu;
     Ps1RasterRenderer& Renderer;
     Ps1VramAllocator VramAllocator;
+    struct PanelSprites;
+    PanelSprites* PanelCache = nullptr;
+    bool PanelUnavailable = false;
     std::uint32_t UploadedTextures = 0;
     /// <summary>Temporary investigation trace state; owns neither cached commands nor font textures.</summary>
     Ps1IndicatorDiagnosticGate IndicatorDiagnosticGate;
@@ -177,9 +190,19 @@ private:
     std::uint16_t PendingCount = 0;
     std::uint16_t PendingShapes = 0;
     std::uint16_t PendingSprites = 0;
-    PendingUiDrawable Pending[PendingUiCapacity]{};
+    static constexpr unsigned StagingPage = 32;
+    Ps1FramePages<PendingUiDrawable, StagingPage, PendingUiCapacity> Pending;
+    unsigned Staged = 0;
+    unsigned FrameStaged = 0;
+    unsigned FrameLabels = 0;
+    unsigned StagingBytes = 0;
+    unsigned StagingPeak = 0;
+    unsigned StagingLimit = Ps1FrameProfile{}.UiStagingBytes;
+    unsigned LabelLimit = TextCacheCapacity;
+    PendingUiDrawable* ReserveStagingSlot();
+    void TrackStagingPeak();
     const PendingUiDrawable* PendingOrder[PendingUiCapacity]{};
-    CachedText TextCache[TextCacheCapacity]{};
+    Ps1FramePages<CachedText, 1, TextCacheCapacity> TextCache;
     std::uint8_t NextTextCache = 0;
     std::uint32_t NextPacketRevision = 0;
     Ps1TextGlyphCache GlyphCache;
