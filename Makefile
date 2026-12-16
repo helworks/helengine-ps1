@@ -152,8 +152,15 @@ LIBRARIES += $(shell $(CC) -print-libgcc-file-name)
 SRCS := src/platform/ps1/video/HvidProbe.cpp src/platform/ps1/Ps1Video.cpp \
         src/platform/ps1/profiling/Ps1CpuProfileWindow.cpp
 endif
-ifeq ($(HVID),1)
+ifneq ($(filter 1,$(HVID) $(CD_BENCHMARK)),)
 SRCS += src/platform/ps1/modules/Ps1DiscStream.cpp
+endif
+ifeq ($(CD_BENCHMARK),1)
+DEFINES += PS1_CD_BENCHMARK
+SRCS += src/platform/ps1/profiling/Ps1DiscBenchmark.cpp
+$(call ps1_objects,src/platform/ps1/profiling/Ps1DiscBenchmark.cpp): CXXFLAGS += -frtti
+endif
+ifeq ($(HVID),1)
 DEFINES += PS1_HVID
 CPPFLAGS += -Ithird_party/nugget
 SRCS += src/platform/ps1/video/Ps1HvidPlayer.cpp src/platform/ps1/video/Ps1HvidVideo.cpp \

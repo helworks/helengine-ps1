@@ -164,6 +164,8 @@ def prepare_native_commands(args, generated, repository):
               'NATIVE_OBJECT_ROOT=' + str(objects / 'make-plan')]
     if getattr(args, "hvid", False):
         common.append("HVID=1")
+    if getattr(args, "cd_benchmark", False):
+        common.append("CD_BENCHMARK=1")
     selected = run([*common, '-s', 'he_ps1_native_sources'], work, log).splitlines()
     pairs = sorted(set(line.strip() for line in selected if line.strip()))
     if not pairs:

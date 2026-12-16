@@ -35,13 +35,27 @@ def validate_executable(image):
         raise ValueError("Resident executable text length differs from its header")
 
 
-def package(executable, archive, modules, output):
+def benchmark_file(file_id, count):
+    """Header, deterministic payload and little-endian additive checksum for each sector."""
+    data = bytearray(count * SECTOR)
+    for sector in range(count):
+        seed = 0x43440000 | file_id << 12 | sector
+        words = [(seed + 0x9e3779b9 * i) & 0xffffffff for i in range(509)]
+        struct.pack_into("<512I", data, sector * SECTOR, file_id, sector, *words, sum(words) & 0xffffffff)
+    return data
+
+
+def package(executable, archive, modules, output, cd_benchmark=False):
     exe_bytes = executable.read_bytes()
     validate_executable(exe_bytes)
     # Mirror the verified PS-X EXE stack for BIOSes that prefer SYSTEM.CNF.
     stack = b"807FFF00" if struct.unpack_from("<I", exe_bytes, 0x30)[0] == 0x807fff00 else b"801FFF00"
     files = {"BOOT.EXE": exe_bytes, "ASSETS.BIN": archive.read_bytes(),
              "SYSTEM.CNF": b"BOOT = cdrom:\\BOOT.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = " + stack + b"\r\n"}
+    if cd_benchmark:
+        # ISO sort order keeps A and B adjacent. Z is beyond a 64 MiB radial gap.
+        files.update({"CDA.DAT": benchmark_file(1, 512), "CDB.DAT": benchmark_file(2, 512),
+                      "CDGAP.PAD": bytes(32768 * SECTOR), "CDZ.DAT": benchmark_file(3, 512)})
     for module in modules:
         name = module.name.upper()
         if not re.fullmatch(r"[A-Z0-9_]{1,8}\.[A-Z0-9_]{1,3}", name) or name in files:
@@ -123,8 +137,9 @@ def main():
     parser.add_argument("--archive", required=True, type=pathlib.Path)
     parser.add_argument("--module", action="append", default=[], type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--cd-benchmark", action="store_true")
     args = parser.parse_args()
-    package(args.executable, args.archive, args.module, args.output)
+    package(args.executable, args.archive, args.module, args.output, args.cd_benchmark)
 
 
 if __name__ == "__main__":

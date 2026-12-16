@@ -26,6 +26,7 @@ class Ps1RenderManager2D;
 class Ps1RenderManager3D;
 #if defined(PS1_SCENE_MODULES)
 class Ps1SdkDiscSectorReader;
+class Ps1DiscBenchmark;
 class Ps1CodeModuleProvider;
 class Ps1DiscContent;
 #if defined(PS1_HVID)
@@ -55,6 +56,9 @@ class Ps1AuthoredScene final : public psyqo::Scene {
     ::IContentStreamSource* m_contentSource = nullptr;
 #if defined(PS1_SCENE_MODULES)
     Ps1SdkDiscSectorReader* m_discReader = nullptr;
+#if defined(PS1_CD_BENCHMARK)
+    Ps1DiscBenchmark* m_discBenchmark = nullptr;
+#endif
 #if defined(PS1_HVID)
     /** Scene-owned native player shares the permanent disc arbiter with content loading. */
     Ps1HvidBackend* m_videoBackend = nullptr;

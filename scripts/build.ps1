@@ -545,6 +545,7 @@ try {
         [string][bool]$CpuProfile,
         [string][bool]$sceneModules,
         [string][bool]$hasHvid,
+        [string]($sceneModules -and ((Get-Content -LiteralPath $SceneModulePlan -Raw | ConvertFrom-Json).scenes.sceneId -ccontains 'benchmark_cd')),
         [string][bool]$Development8MiB,
         (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'Makefile') -Algorithm SHA256).Hash.ToLowerInvariant(),
         ($nativeSources -join "`n"),

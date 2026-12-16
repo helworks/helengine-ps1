@@ -200,6 +200,7 @@ def build(args):
     flags.extend("-D" + str(value) for value in plan.get("defines", []))
     native = None
     if plan.get("nativeKernelPolicy") == "make-nm-v1":
+        args.cd_benchmark = any(scene.get("sceneId") == "benchmark_cd" for scene in plan.get("scenes", []))
         native = helper.compile_native_kernel(args, root, repo)
     elif "nativeKernelPolicy" in plan:
         raise ValueError("Unknown native kernel policy")

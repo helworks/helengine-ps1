@@ -49,6 +49,7 @@ def resident_command(args, resident_imports):
     return ["make", "-j" + str(args.jobs), *sync, "BUILD=" + args.configuration,
             "CORE_BOOT=1", "AUTHORED=1", "SCENE_MODULES=1", "CPU_PROFILE=" + str(int(args.cpu_profile)),
             "HVID=" + str(int(bool(getattr(args, "hvid_root", None)))),
+            "CD_BENCHMARK=" + str(int(bool(getattr(args, "cd_benchmark", False)))),
             "DEV_8MB=" + str(int(bool(getattr(args, "dev_8mb", False)))),
             "PS1_MODULE_IMPORT_FLAGS=" + import_flags, "SDK_DEFINES=" + args.sdk_defines, "all"]
 
@@ -137,6 +138,7 @@ def build(args, root):
     for folder in (objects, modules_out, pending):
         folder.mkdir(parents=True, exist_ok=True)
     original = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+    args.cd_benchmark = any(scene.get("sceneId") == "benchmark_cd" for scene in original["scenes"])
     if original["schemaVersion"] != 1 or args.runtime_heap_reserve_bytes < 0:
         raise ValueError("Unsupported partition schema or heap reservation")
     original_root = str(original["generatedCoreRoot"]).replace("\\", "/").rstrip("/")
@@ -374,6 +376,8 @@ def build(args, root):
         disc_command += ["--module", modules_out / ("MOD" + str(index).zfill(5) + ".BIN")]
     for video in hvid_receipt["files"]:
         disc_command += ["--module", root / "hvid-staged" / video["discName"]]
+    if args.cd_benchmark:
+        disc_command.append("--cd-benchmark")
     run(disc_command)
     receipt = {"schemaVersion": 1, "passed": True, "entryPoint": "helengine_ps1.cue",
         "cpuProfile": args.cpu_profile, "externalHvid": hvid_receipt,

@@ -255,13 +255,13 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
         File.WriteAllText(Path.Combine(candidatesRoot, "candidate-compile.stderr.log"), stderr.GetAwaiter().GetResult());
         cancellationToken.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new InvalidOperationException("Actual PS1 SDK candidate compilation failed; see " + candidatesRoot);
+        archive?.Verify(cancellationToken);
         JsonObject symbols = JsonNode.Parse(File.ReadAllText(Path.Combine(candidatesRoot, "object-symbols.json"))).AsObject();
         JsonObject partition = new PlayStation1SceneCodeModuleSymbolPlanner().Plan(sourcePlan, symbols);
         return new PlayStation1SceneModuleBuildPlanWriter().WritePartition(generatedRoot, sourcePlan, partition);
     }
 
     /// <summary>Prefers PowerShell 7 and falls back to Windows PowerShell when pwsh is not installed.</summary>
-        archive?.Verify(cancellationToken);
     static string ResolvePowerShell() {
         string pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (string directory in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)) {

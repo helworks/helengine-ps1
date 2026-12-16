@@ -42,6 +42,9 @@
 #if defined(PS1_SCENE_MODULES)
 #include "ps1_scene_module_metadata.hpp"
 #include "platform/ps1/modules/Ps1SdkDiscSectorReader.hpp"
+#if defined(PS1_CD_BENCHMARK)
+#include "platform/ps1/profiling/Ps1DiscBenchmark.hpp"
+#endif
 #if defined(PS1_HVID)
 #include "platform/ps1/video/Ps1HvidBackend.hpp"
 #endif
@@ -91,6 +94,9 @@ bool EmitBenchmarkLine(void*, const char* line) {
 
 Ps1AuthoredScene::~Ps1AuthoredScene() {
     if (m_core != nullptr) { m_core->Dispose(); delete m_core; m_core = nullptr; }
+#if defined(PS1_CD_BENCHMARK)
+    delete m_discBenchmark;
+#endif
     if (m_sceneCatalog != nullptr) { m_sceneCatalog->Dispose(); delete m_sceneCatalog; m_sceneCatalog = nullptr; }
 #if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
     m_renderer.SetVideoBackend(nullptr);
@@ -185,6 +191,10 @@ void Ps1AuthoredScene::InitializeCore() {
     m_core->Initialize(m_render3D, m_render2D, m_input, m_platform, m_options);
 #if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
     m_core->SetVideoBackend(m_videoBackend);
+#endif
+#if defined(PS1_CD_BENCHMARK)
+    m_discBenchmark = new Ps1DiscBenchmark(*device, *m_discReader);
+    m_core->SetDiscBenchmark(m_discBenchmark);
 #endif
     if (m_core->get_ObjectManager() == nullptr || m_core->get_SceneManager() == nullptr) {
         he_cpp_custom::Fail("Core initialization did not create required managers");
