@@ -16,6 +16,19 @@ def responses(path):
             yield item['tool'],item['response']
 
 
+def verify_point(item, count, run_id, expected, kind, at, **fields):
+    require(item['runId']==run_id and item['raw']==expected,f'wrong raw evidence e{count}')
+    event = item['event']
+    values = dict(id=f'e{count}',type=kind,frame=at,t=guest_time(expected['label'],at))
+    values.update(fields)  # Step/input commands start on the preceding frozen frame.
+    if kind in ('note','check'):
+        for k in ('what','whatEn','whatEs'):
+            require(isinstance(event[k],str) and event[k].strip(),'missing event text')
+            values[k] = event[k]
+    require(event==values,f'wrong event e{count}')
+    return event['id']
+
+
 def verify_events(folder, pair, stdio):
     """Run alongside audit_route.audit(video=True); never write or repair an event."""
     start = json.loads((folder/'start.json').read_bytes())
@@ -41,15 +54,7 @@ def verify_events(folder, pair, stdio):
         item = json.loads(line)
         expected = dict(payload,label=label,generation=status['generation'],
                         cueGraph=build['cueGraph'],recordingId=rid)
-        require(item['runId']==folder.name and item['raw']==expected,f'wrong raw evidence e{count}')
-        event = item['event']
-        values = dict(id=f'e{count}',type=kind,frame=at,t=guest_time(label,at),**fields)
-        if kind in ('note','check'):
-            for k in ('what','whatEn','whatEs'):
-                require(isinstance(event[k],str) and event[k].strip(),'missing event text')
-                values[k] = event[k]
-        require(event==values,f'wrong event e{count}')
-        return event['id']
+        return verify_point(item,count,folder.name,expected,kind,at,**fields)
 
     def check(name, evidence, requirement=None):
         checked.append(name)

@@ -1,6 +1,6 @@
 """Encode the complete cold-boot PS1 proof. No audio or frame selection.
 
-Run python -I -B encode_proof.py ROOT OUTPUT using a verified private
+Run python -B encode_proof.py ROOT OUTPUT using a verified private
 HELWORKS_SWEET_TEMP lease. OUTPUT must not exist. Keep encode.json and
 frames.jsonl private. The first frame of each pass starts at 0,55,110,165s.
 The encoder attests file order and timing only. The capture journal must

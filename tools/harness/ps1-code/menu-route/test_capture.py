@@ -7,6 +7,21 @@ from types import SimpleNamespace
 import unittest
 
 from capture import Capture, MENU, digest
+from audit_events import verify_point
+
+
+class LoggedCommands(unittest.TestCase):
+    def test_step_starts_before_captured_frame(self):
+        raw = dict(label='A2',generation='test')
+        step = dict(frame=2700,frameAfter=2701,frames=1,buttons=['cross'],tEnd=100.016666667)
+        point = dict(runId='trial',raw=raw,event=dict(id='e4',t=100,type='step',**step))
+        args = (4,'trial',raw,'step',2701)
+        self.assertEqual(verify_point(point,*args,**step),'e4')
+        for change in (dict(frame=2701),dict(t=100.016666667),dict(buttons=[])):
+            with self.assertRaisesRegex(ValueError,'wrong event'):
+                verify_point(dict(point,event=point['event']|change),*args,**step)
+        with self.assertRaisesRegex(ValueError,'wrong raw'):
+            verify_point(dict(point,raw=dict(raw,generation='other')),*args,**step)
 
 
 @unittest.skipUnless(os.getenv('HELWORKS_SWEET_TEMP'), 'requires Sweet Storage')
