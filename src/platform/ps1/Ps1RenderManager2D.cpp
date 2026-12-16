@@ -463,7 +463,7 @@ bool Ps1RenderManager2D::AppendCachedText(CachedText& cached) {
         Reject("PS1_UI_SPRITE_CAPACITY");
         return false;
     }
-    for (std::uint16_t i = 0; i < cached.Count; ++i) PendingOrder[PendingCount + i] = &cached.Quads[i];
+    AppendPs1GlyphPointers(PendingOrder + PendingCount, cached.Quads, cached.Count);
     PendingCount = static_cast<std::uint16_t>(PendingCount + cached.Count);
     PendingSprites = static_cast<std::uint16_t>(PendingSprites + cached.Count);
     QueuedGlyphQuads = static_cast<std::uint16_t>(QueuedGlyphQuads + cached.Count);
@@ -1109,9 +1109,8 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         }
     }
     const std::int32_t renderStateVersion = text->get_TextRenderStateVersion();
-    const ::int2 size = text->get_Size();
-    HeCppString diagnosticContent;
-    if (!HasLoggedFirstUiGeometry) diagnosticContent = text->get_Text();
+    // Reading size and materializing a diagnostic string can wait for a miss.
+    // A retained layout already checks the component's render-state version.
     const std::uint32_t positionX = static_cast<std::uint32_t>(ui_geometry_detail::Round(position.x));
     const std::uint32_t positionY = static_cast<std::uint32_t>(ui_geometry_detail::Round(position.y));
     // TextComponent advances its version for text and style changes. Keep the independently
@@ -1129,6 +1128,8 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         cached->Key[36] == static_cast<std::uint16_t>(clipRect.height);
     if (sameLayout && cached->Key[4] == positionX && cached->Key[5] == positionY) {
         if (!HasLoggedFirstUiGeometry) {
+            const ::int2 size = text->get_Size();
+            const HeCppString diagnosticContent = text->get_Text();
             char label[64]{};
             const std::size_t length = diagnosticContent.size() < sizeof(label) - 1u ? diagnosticContent.size() : sizeof(label) - 1u;
             for (std::size_t i = 0; i < length; ++i) label[i] = diagnosticContent[i];
@@ -1167,16 +1168,23 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         AppendCachedText(*cached);
         return;
     }
-    const float fontScale = text->get_FontScale() > 0.0001f ? text->get_FontScale().ToSingle() : 0.0001f;
+    const ::int2 size = text->get_Size();
+    const auto rawScale = text->get_FontScale();
+    const float fontScale = rawScale > 0.0001f ? rawScale.ToSingle() : 0.0001f;
     HeCppString content = text->get_Text();
+    HeCppString diagnosticContent;
+    if (!HasLoggedFirstUiGeometry) diagnosticContent = content;
     if (text->get_WrapText()) {
         const int32_t wrapWidth = static_cast<int32_t>(ui_geometry_detail::Round(static_cast<float>(size.X) / fontScale));
         content = ::TextLayoutUtils::WrapText(content, font, wrapWidth > 0 ? wrapWidth : 1);
     }
-    const float lineHeight = font->get_LineHeight().ToSingle() * fontScale > 1.0f ? font->get_LineHeight().ToSingle() * fontScale : 1.0f;
-    const float spaceWidth = font->get_FontInfo() != nullptr && font->get_FontInfo()->get_SpaceWidth() * fontScale > 1.0f
-        ? font->get_FontInfo()->get_SpaceWidth()
-        : (font->get_LineHeight().ToSingle() * 0.25f * fontScale > 1.0f ? font->get_LineHeight().ToSingle() * 0.25f : 1.0f / fontScale);
+    const float rawLineHeight = font->get_LineHeight().ToSingle();
+    const float scaledHeight = rawLineHeight * fontScale;
+    const float lineHeight = scaledHeight > 1.0f ? scaledHeight : 1.0f;
+    auto* info = font->get_FontInfo();
+    const float space = info ? info->get_SpaceWidth() : 0.0f;
+    const float spaceWidth = info && space * fontScale > 1.0f
+        ? space : (rawLineHeight * 0.25f * fontScale > 1.0f ? rawLineHeight * 0.25f : 1.0f / fontScale);
     const ::float2 shadow = text->get_ShadowOffset();
     struct GlyphPass { float x; float y; ::byte4 color; psyqo::Color gpuColor; bool semiTransparent; } passes[6]{};
     unsigned passCount = 0;
@@ -1195,8 +1203,9 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
         TryMapAlphaToBlend(passes[i].color.W, passes[i].semiTransparent);
     }
     Ps1TextAlignment alignment = Ps1TextAlignment::Left;
-    if (text->get_Alignment() == ::TextAlignment::Center) alignment = Ps1TextAlignment::Center;
-    if (text->get_Alignment() == ::TextAlignment::Right) alignment = Ps1TextAlignment::Right;
+    const auto authoredAlignment = text->get_Alignment();
+    if (authoredAlignment == ::TextAlignment::Center) alignment = Ps1TextAlignment::Center;
+    if (authoredAlignment == ::TextAlignment::Right) alignment = Ps1TextAlignment::Right;
     const auto lookup = [&](char character, Ps1TextGlyph& out) {
         return GlyphCache.Lookup(character, font, out, [&](char key, Ps1TextGlyph& cached) {
             ::FontChar glyph{};
@@ -1263,7 +1272,7 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
     // An evicted slot may have been the current moving run.
     if (cached == MovingOwner) MovingOwner = nullptr;
     const bool baseMatches = cached != nullptr && cached->Drawable == text && cached->Font == font && cached->Texture == texture &&
-                             __builtin_memcmp(cached->Key, key, sizeof(key)) == 0;
+                             SamePs1TextKey(cached->Key, key);
     bool contentMatches = baseMatches && cached->Content.size() == content.size() &&
                           __builtin_memcmp(cached->Content.data(), content.data(), content.size()) == 0;
     const bool unclippedViewport = clipRect.x == ActiveViewport.x && clipRect.y == ActiveViewport.y &&

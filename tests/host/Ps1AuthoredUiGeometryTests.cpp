@@ -13,6 +13,26 @@
 
 using namespace helengine::ps1;
 
+static void TestGlyphRunOrderAndKey() {
+    std::uint32_t a[37]{}, b[37]{};
+    for (unsigned i = 0; i < 37; ++i) {
+        assert(SamePs1TextKey(a, b));
+        b[i] = 0x80000001u;
+        assert(!SamePs1TextKey(a, b));
+        a[i] = b[i];
+    }
+    constexpr unsigned capacity = Ps1MovingText::Capacity;
+    struct Glyph { char data[66]; };
+    Glyph glyphs[capacity]{};
+    for (unsigned count = 0; count <= capacity; ++count) {
+        const Glyph* order[capacity + 2]{};
+        order[0] = glyphs;
+        AppendPs1GlyphPointers(order + 1, glyphs, count);
+        assert(order[0] == glyphs && !order[count + 1]);
+        for (unsigned i = 0; i < count; ++i) assert(order[i + 1] == glyphs + i);
+    }
+}
+
 static void TestTextRebuildAfterScrollAndClipChanges() {
     const auto lookup = [](char, Ps1TextGlyph& glyph) {
         glyph = {10, 10, 0, 10, 40, 50, 20, 20, true};
@@ -307,6 +327,7 @@ int main() {
         assert(background[0].a.x == 4 && background[0].a.y == 4);
     }
     TestTextRebuildAfterScrollAndClipChanges();
+    TestGlyphRunOrderAndKey();
     // A mirrored, sheared quad keeps UVs on authored corners and the viewport offset.
     Ps1UiPoint affineCorners[4]{{30,20},{10,25},{38,60},{18,65}};
     Ps1UiVertex affineVertices[4]{};

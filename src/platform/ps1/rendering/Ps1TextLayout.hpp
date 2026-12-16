@@ -5,6 +5,31 @@
 
 namespace helengine::ps1 {
 
+// PS1 memcmp reads bytes. Both layout keys are arrays of aligned words.
+template<std::size_t N>
+bool SamePs1TextKey(const std::uint32_t (&left)[N], const std::uint32_t (&right)[N]) {
+    for (std::size_t i = 0; i < N; ++i) {
+        if (left[i] != right[i]) return false;
+    }
+    return true;
+}
+
+// The caller has already reserved the entire run. Write in display order,
+// amortizing the loop and address increments without copying any quads.
+template<class Packet>
+void AppendPs1GlyphPointers(const Packet** order, const Packet* glyphs, unsigned count) {
+    while (count >= 4) {
+        order[0] = glyphs;
+        order[1] = glyphs + 1;
+        order[2] = glyphs + 2;
+        order[3] = glyphs + 3;
+        order += 4;
+        glyphs += 4;
+        count -= 4;
+    }
+    for (unsigned i = 0; i < count; ++i) order[i] = glyphs + i;
+}
+
 struct Ps1TextGlyph {
     float width;
     float height;
