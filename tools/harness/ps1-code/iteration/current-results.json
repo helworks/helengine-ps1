@@ -1,0 +1,305 @@
+{
+  "profile": "retail-dec15",
+  "engine": "aab847c909a642846a3fb4fad79e6a90cd824276",
+  "platform": {
+    "revision": "7b475ff032e673caef6f09031ff37c85a6f9f234",
+    "dirty": true
+  },
+  "image": "ghcr.io/grumpycoders/pcsx-redux-build@sha256:4f99ff0dd972096280cd6faf27c4255cc2bcf932397f8f9276ee22b6b1a67555",
+  "snapshotSha256": "231e5bce939bb19817dcd5a6f070b964c4f0e9465646d91b1b0751773bc9b4a3",
+  "cliA": {
+    "ms": 330042,
+    "media": {
+      "helengine_ps1.bin": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf",
+      "helengine_ps1.cue": "7a2d9f1cf2e916b4dfef49e604a5fceb4df44f49f8f255b20834715148146add",
+      "helengine_ps1.json": "d630b279a47af1c0436cdb75006465b4eb21d963c4dfd6a16859e28e272d0053",
+      "helengine_ps1.elf": "a6d921a6ca412e598b9af0533836a4b000160eaad2e2e5d3239b99ccd7882be3",
+      "helengine_ps1.ps-exe": "90ddb19f162094434d855603eff5465eca5c66c2959a4ed9a77d05a4a4c184ca",
+      "helengine_ps1.map": "a362ddad9a79b25c2e1c2c0ecbb82878b654444a03f8e97949752a75c23f3741",
+      "scene-modules-receipt.json": "97ee71000ccb8c4013e6ee3c6004ad337866cfae059b62cfb58adaef5c08740d"
+    },
+    "intervalsMs": {
+      "generated-core-ready": 26352,
+      "containers-written": 5642,
+      "candidate-log": 58779,
+      "platform-packaged": 222317
+    },
+    "objects": {
+      "scene-module-candidates": 573,
+      "scene-module-candidates/native-kernel/objects": 21,
+      "native-objects/objects": 374
+    }
+  },
+  "records": [
+    {
+      "directory": "gameplay-439f0a5379e1",
+      "steps": [
+        {
+          "step": 0,
+          "changedInputs": [],
+          "conversionMs": 3328,
+          "nativeMs": 538,
+          "editToVerifiedMs": 3968,
+          "recompiled": [],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        },
+        {
+          "step": 1,
+          "changedInputs": [
+            "HarnessSceneComponent.hpp"
+          ],
+          "conversionMs": 282,
+          "nativeMs": 1511,
+          "editToVerifiedMs": 1891,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "a967aa673a89f141f78efe7477b6ff85ed1448e3ddf664423728af924048a187"
+        },
+        {
+          "step": 2,
+          "changedInputs": [
+            "HarnessSceneComponent.hpp"
+          ],
+          "conversionMs": 421,
+          "nativeMs": 1810,
+          "editToVerifiedMs": 2390,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "6b70b1527fe63ac1594a288f5779700ac4026582808ce542b039936d48fa08b6"
+        },
+        {
+          "step": 3,
+          "changedInputs": [
+            "HarnessSceneComponent.hpp"
+          ],
+          "conversionMs": 219,
+          "nativeMs": 1717,
+          "editToVerifiedMs": 2062,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        }
+      ],
+      "startupMs": 6110
+    },
+    {
+      "directory": "gameplay-d2e9011eb0f9",
+      "steps": [
+        {
+          "step": 0,
+          "changedInputs": [],
+          "conversionMs": 3891,
+          "nativeMs": 764,
+          "editToVerifiedMs": 4797,
+          "recompiled": [],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        },
+        {
+          "step": 1,
+          "changedInputs": [
+            "HarnessSceneComponent.cpp"
+          ],
+          "conversionMs": 344,
+          "nativeMs": 1499,
+          "editToVerifiedMs": 1953,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "36c4df9097f0b3ffc74076a401a0f981ca70a47f362bd6450a6aee4adf5450f6"
+        },
+        {
+          "step": 2,
+          "changedInputs": [
+            "HarnessState.cpp"
+          ],
+          "conversionMs": 375,
+          "nativeMs": 995,
+          "editToVerifiedMs": 1484,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "discSha256": "675a8efca93a1a8d276e8e39efbc528e90b0badaf1c39844f26aa5004cc46a86"
+        },
+        {
+          "step": 3,
+          "changedInputs": [
+            "HarnessSceneComponent.cpp"
+          ],
+          "conversionMs": 172,
+          "nativeMs": 1637,
+          "editToVerifiedMs": 1938,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "255c2b1034a85315ecac6524e7546e44b29289cf5511d7582e5d1c0cd58e359b"
+        },
+        {
+          "step": 4,
+          "changedInputs": [
+            "HarnessState.cpp"
+          ],
+          "conversionMs": 156,
+          "nativeMs": 1172,
+          "editToVerifiedMs": 1469,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        }
+      ],
+      "startupMs": 4578,
+      "saveToDeliveryMs": [
+        2015,
+        1547,
+        2000,
+        1516
+      ]
+    },
+    {
+      "directory": "gameplay-4e65a969672e",
+      "steps": [
+        {
+          "step": 0,
+          "changedInputs": [],
+          "conversionMs": 3797,
+          "nativeMs": 673,
+          "editToVerifiedMs": 4578,
+          "recompiled": [],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        },
+        {
+          "step": 1,
+          "changedInputs": [
+            "HarnessSceneComponent.cpp"
+          ],
+          "conversionMs": 484,
+          "nativeMs": 1407,
+          "editToVerifiedMs": 2015,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "36c4df9097f0b3ffc74076a401a0f981ca70a47f362bd6450a6aee4adf5450f6"
+        },
+        {
+          "step": 2,
+          "changedInputs": [
+            "HarnessState.cpp"
+          ],
+          "conversionMs": 375,
+          "nativeMs": 1133,
+          "editToVerifiedMs": 1657,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "discSha256": "675a8efca93a1a8d276e8e39efbc528e90b0badaf1c39844f26aa5004cc46a86"
+        },
+        {
+          "step": 3,
+          "changedInputs": [
+            "HarnessSceneComponent.cpp"
+          ],
+          "conversionMs": 203,
+          "nativeMs": 1521,
+          "editToVerifiedMs": 1844,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "discSha256": "255c2b1034a85315ecac6524e7546e44b29289cf5511d7582e5d1c0cd58e359b"
+        },
+        {
+          "step": 4,
+          "changedInputs": [
+            "HarnessState.cpp"
+          ],
+          "conversionMs": 140,
+          "nativeMs": 1325,
+          "editToVerifiedMs": 1937,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "discSha256": "68e0c39c9227dfa5ba6f0534a6c0a351302b4043e5daf90c2a7c74b0fa91b7bf"
+        }
+      ],
+      "startupMs": 3297,
+      "saveToDeliveryMs": [
+        2078,
+        1688,
+        1906,
+        1984
+      ]
+    }
+  ],
+  "qualification": false,
+  "emulatorRun": false,
+  "cliB": {
+    "profile": "retail-dec15",
+    "variant": "B",
+    "qualification": false,
+    "comparedProducts": 7,
+    "deliveredProducts": 5,
+    "media": {
+      "helengine_ps1.bin": "a967aa673a89f141f78efe7477b6ff85ed1448e3ddf664423728af924048a187",
+      "helengine_ps1.cue": "7a2d9f1cf2e916b4dfef49e604a5fceb4df44f49f8f255b20834715148146add",
+      "helengine_ps1.json": "d7980762d4f479df6e2bdd9d863ee317f70ff6ba88ca2d3cdbe75881fd567a49",
+      "helengine_ps1.elf": "1c8e59ff22232401b1e08c124ed24c36e82f1fce6f795da14e0047f71176a90d",
+      "helengine_ps1.ps-exe": "1e2328264584654b60f2e18af666f8654ad40df6efee747c6546b8d4e3f527b1",
+      "helengine_ps1.map": "a362ddad9a79b25c2e1c2c0ecbb82878b654444a03f8e97949752a75c23f3741",
+      "scene-modules-receipt.json": "97ee71000ccb8c4013e6ee3c6004ad337866cfae059b62cfb58adaef5c08740d"
+    },
+    "fields": {
+      "state_offset": 68,
+      "scenario_offset": 40,
+      "tick_offset": 4
+    },
+    "candidates": [
+      {
+        "symbol": "_ZN21HarnessSceneComponent11PresentCodeEv",
+        "member": "BOOT.EXE",
+        "functionSha256": "6758d5d05db22b5bf3e7f0e230576c187d558469ba7cbfa4b67c288df4e08933",
+        "mode": "jalr-delay",
+        "entry": 2147792848,
+        "site": 2147792908,
+        "opcode": 168064,
+        "tickRegister": "g0.v0",
+        "shift": 2,
+        "shiftRegister": "g0.s2",
+        "addSite": 2147792912,
+        "callSite": 2147793248,
+        "callOpcode": 42006537,
+        "callTarget": 2147651832,
+        "revisionSite": 2147793252,
+        "revisionOpcode": 642908161,
+        "resultRegister": "g0.s2",
+        "resultPc": 2147793256,
+        "useSite": 2147793272,
+        "useOpcode": 37759013,
+        "words": [
+          "00029080",
+          "02429021"
+        ],
+        "gain": 5
+      }
+    ],
+    "intervalsMs": {
+      "generated-core-ready": 14951,
+      "containers-written": 7098,
+      "candidate-log": 30149,
+      "platform-packaged": 165444
+    },
+    "sessionMs": 1891,
+    "objects": {
+      "scene-module-candidates": 573,
+      "scene-module-candidates/native-kernel/objects": 21,
+      "native-objects/objects": 374
+    },
+    "ms": 235025
+  },
+  "watchMedianMs": 1945,
+  "watchCount": 8
+}

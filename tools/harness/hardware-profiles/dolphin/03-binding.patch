@@ -1,0 +1,201 @@
+diff --git a/src/live/state_binding.rs b/src/live/state_binding.rs
+--- a/src/live/state_binding.rs
++++ b/src/live/state_binding.rs
+@@ -56,16 +56,22 @@
+ pub struct ContentBinding {
+     pub adapter: String,
+     pub system: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub hardware_profile: Option<serde_json::Value>,
+     pub content: BoundContent,
+ }
+ 
+ impl ContentBinding {
+     pub fn summary(&self) -> Value {
+-        json!({
++        let mut summary = json!({
+             "adapter": self.adapter,
+             "system": self.system,
+             "content": self.content,
+-        })
++        });
++        if let Some(profile) = &self.hardware_profile {
++            summary["hardware_profile"] = profile.clone();
++        }
++        summary
+     }
+ 
+     fn describe(&self) -> String {
+@@ -184,6 +190,7 @@
+         }
+     };
+     Ok(ContentBinding {
++        hardware_profile: current.hardware_profile.clone(),
+         adapter: current.adapter.clone(),
+         system: current.system.clone(),
+         content,
+@@ -351,6 +358,17 @@
+             details,
+         ));
+     }
++    if record.binding.hardware_profile != live.hardware_profile {
++        let mut details = base();
++        details["saved"] = record.binding.summary();
++        details["running"] = live.summary();
++        details["saved_launch_id"] = json!(record.saved_launch_id);
++        return Err(Refusal::new(
++            "hardware_profile_mismatch",
++            "The saved hardware profile differs from the active generation.".into(),
++            details,
++        ));
++    }
+     if record.binding != *live {
+         let mut details = base();
+         details["saved"] = record.binding.summary();
+diff --git a/src/bundle/recording_manifest.rs b/src/bundle/recording_manifest.rs
+--- a/src/bundle/recording_manifest.rs
++++ b/src/bundle/recording_manifest.rs
+@@ -30,6 +30,8 @@
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct RuntimeIdentity {
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub hardware_profile: Option<serde_json::Value>,
+     pub system: String,
+     pub adapter_id: String,
+     pub server_build: String,
+diff --git a/src/live/evidence_identity.rs b/src/live/evidence_identity.rs
+--- a/src/live/evidence_identity.rs
++++ b/src/live/evidence_identity.rs
+@@ -58,6 +58,7 @@
+     let patchset = field("patchset_sha256")?;
+     let binary = field("binary_sha256")?;
+     Ok(RuntimeIdentity {
++        hardware_profile: current.hardware_profile.clone(),
+         system: current.system.clone(),
+         adapter_id: identity
+             .adapter
+diff --git a/src/live/recording_state_tests.rs b/src/live/recording_state_tests.rs
+--- a/src/live/recording_state_tests.rs
++++ b/src/live/recording_state_tests.rs
+@@ -26,6 +26,7 @@
+         emulator_id: "mesen".into(),
+         emulator_build: "binary".into(),
+         emulator_upstream_revision: "upstream".into(),
++        hardware_profile: None,
+         emulator_patchset_sha256: "patchset".into(),
+         launch_id: launch_id.into(),
+         capability_revision: "capability".into(),
+@@ -127,6 +128,15 @@
+     assert_eq!(acquired.bytes, b"saved-state");
+     assert_eq!(acquired.receipt, receipt);
+ 
++    let mut other = source.clone();
++    other.hardware_profile = Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"mem1":32}}));
++    assert!(matches!(
++        acquire_managed_recording_state(
++            &store, 47800, "launch-test", &receipt.snapshot_id, &other, &capability(),
++        ),
++        Err(RecordingStateError::RuntimeMismatch)
++    ));
++
+     let managed_state = store
+         .generation_dir(47800, "launch-test")
+         .join("recording-snapshots")
+diff --git a/src/live/recording_tests.rs b/src/live/recording_tests.rs
+--- a/src/live/recording_tests.rs
++++ b/src/live/recording_tests.rs
+@@ -972,6 +972,7 @@
+                 emulator_id: "mesen".into(),
+                 emulator_build: "binary".into(),
+                 emulator_upstream_revision: "upstream".into(),
++                hardware_profile: None,
+                 emulator_patchset_sha256: "patchset".into(),
+                 launch_id: "launch-test".into(),
+                 capability_revision: capability.revision.clone(),
+diff --git a/src/bundle/manifest_tests.rs b/src/bundle/manifest_tests.rs
+--- a/src/bundle/manifest_tests.rs
++++ b/src/bundle/manifest_tests.rs
+@@ -77,6 +77,7 @@
+             emulator_id: "Mesen".into(),
+             emulator_build: "emulator".into(),
+             emulator_upstream_revision: "upstream".into(),
++            hardware_profile: None,
+             emulator_patchset_sha256: "22".repeat(32),
+             launch_id: "launch-01TEST".into(),
+             capability_revision: "33".repeat(32),
+diff --git a/src/bundle/publish_tests.rs b/src/bundle/publish_tests.rs
+--- a/src/bundle/publish_tests.rs
++++ b/src/bundle/publish_tests.rs
+@@ -66,6 +66,7 @@
+         emulator_id: "Mesen".into(),
+         emulator_build: "emulator-build".into(),
+         emulator_upstream_revision: "upstream-revision".into(),
++        hardware_profile: None,
+         emulator_patchset_sha256: "11".repeat(32),
+         launch_id: "launch-01test".into(),
+         capability_revision: "22".repeat(32),
+diff --git a/src/live/recording_state.rs b/src/live/recording_state.rs
+--- a/src/live/recording_state.rs
++++ b/src/live/recording_state.rs
+@@ -230,7 +230,8 @@
+ }
+ 
+ fn same_runtime_generation(saved: &RuntimeIdentity, live: &RuntimeIdentity) -> bool {
+-    saved.system == live.system
++    saved.hardware_profile == live.hardware_profile
++        && saved.system == live.system
+         && saved.adapter_id == live.adapter_id
+         && saved.adapter_build == live.adapter_build
+         && saved.emulator_id == live.emulator_id
+diff --git a/src/bundle/publish_state.rs b/src/bundle/publish_state.rs
+--- a/src/bundle/publish_state.rs
++++ b/src/bundle/publish_state.rs
+@@ -72,7 +72,8 @@
+         ));
+     }
+     let source = &receipt.source;
+-    if source.system != runtime.system
++    if source.hardware_profile != runtime.hardware_profile
++        || source.system != runtime.system
+         || source.adapter_id != runtime.adapter_id
+         || source.adapter_build != runtime.adapter_build
+         || source.emulator_id != runtime.emulator_id
+diff --git a/src/live/timeline_tests.rs b/src/live/timeline_tests.rs
+--- a/src/live/timeline_tests.rs
++++ b/src/live/timeline_tests.rs
+@@ -701,6 +701,34 @@
+ }
+ 
+ #[test]
++fn hardware_profile_rejects_foreign_save_and_checkpoint_before_mutation() {
++    let dir = tempfile::tempdir().unwrap();
++    let store = crate::live::runtime::RuntimeStore::new(dir.path().join("sessions"));
++    let port = 47954;
++    let mut demo = managed_machine(&store, dir.path(), port, b"same content");
++    let (mut timeline, _) =
++        Timeline::start(&mut demo, dir.path().join("timeline"), Some(5)).unwrap();
++    timeline.advance(&mut demo, rows(10, &["a"])).unwrap();
++    let file = dir.path().join("timeline").join("checkpoint-000000005.state");
++    let manifest = store.read_current(port).unwrap().unwrap();
++    let mut binding = crate::live::state_binding::binding_for_launch(&manifest).unwrap();
++    binding.hardware_profile = Some(json!({"cpu_percent":125, "ram_mib":{"mem1":32}}));
++    crate::live::state_binding::write_record(&file, &binding, "other").unwrap();
++    let guest = demo.inner_for_tests().snapshot();
++    let mutations = demo.inner_for_tests().mutations();
++    for err in [
++        demo.call("load_state", json!({"path":file.display().to_string()})).unwrap_err(),
++        timeline.seek(&mut demo, 7).unwrap_err(),
++    ] {
++        assert!(matches!(err, LinkError::Refused { ref kind, ref details, .. }
++            if kind == "hardware_profile_mismatch" && details["dispatched"] == false));
++    }
++    assert_eq!(demo.inner_for_tests().mutations(), mutations);
++    assert_eq!(demo.inner_for_tests().snapshot(), guest);
++    assert_eq!(timeline.cursor_frame(), Some(10));
++}
++
++#[test]
+ fn movie_rows_must_be_dense_from_zero() {
+     assert_eq!(rows_from_movie("0:a\n1:\n2:b,a\n").unwrap().len(), 3);
+     assert!(rows_from_movie("0:a\n2:b\n").is_err());

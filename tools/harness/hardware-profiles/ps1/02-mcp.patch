@@ -1,0 +1,373 @@
+diff --git a/src/launch/psx_profile.rs b/src/launch/psx_profile.rs
+new file mode 100644
+--- /dev/null
++++ b/src/launch/psx_profile.rs
+@@ -0,0 +1,199 @@
++//! Experimental issue-rate multiplier for the Mednafen R3000A and discrete PSX RAM.
++use serde::{Deserialize, Serialize};
++use serde_json::{json, Value};
++
++pub const REVISION: &str =
++    "1.32.1@sha256:de7eb94ab66212ae7758376524368a8ab208234b33796625ca630547dbc83832";
++pub const PATCHSET: &str = "87cebce5021f153f2e2e215a1eef2be55a2222336e0d7e7254f068910beabe37";
++
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PsxHardwareProfile {
++    cpu_percent: u16,
++    ram_mib: Ram,
++    io: Option<Io>,
++}
++
++#[derive(Debug, Deserialize, Serialize)]
++#[serde(deny_unknown_fields)]
++struct Io {
++    cd_read: u8,
++    cd_seek: u8,
++    card_read: u8,
++    card_write: u8,
++}
++
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Ram {
++    ram: u8,
++}
++
++impl PsxHardwareProfile {
++    pub fn parse(raw: &Value, start_frozen: bool) -> Result<Self, String> {
++        // Serde also accepts a positional sequence for a struct and null for Option.
++        if !raw.is_object() || raw.get("io").is_some_and(|io| !io.is_object()) {
++            return Err("PSX hardware_profile and optional io must be objects".into());
++        }
++        let profile: Self = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
++        if !start_frozen
++            || !(100..=200).contains(&profile.cpu_percent)
++            || !matches!(profile.ram_mib.ram, 2 | 8)
++        {
++            return Err(
++                "PSX hardware_profile requires start_frozen, 100..200% and 2 or 8 MiB".into(),
++            );
++        }
++        if let Some(io) = &profile.io {
++            if [io.cd_read, io.cd_seek, io.card_read, io.card_write]
++                .iter()
++                .any(|n| !(1..=16).contains(n))
++            {
++                return Err("PSX io multipliers must be integers from 1 to 16".into());
++            }
++        }
++        Ok(profile)
++    }
++
++    pub fn token(&self) -> String {
++        let base = format!("{}:{}", self.cpu_percent, self.ram_mib.ram);
++        match &self.io {
++            None => base,
++            Some(io) => format!(
++                "{base}:{}:{}:{}:{}",
++                io.cd_read, io.cd_seek, io.card_read, io.card_write
++            ),
++        }
++    }
++
++    pub fn admit(&self, status: &Value, launch_id: &str) -> Result<(), String> {
++        let mut expected = json!({
++            "cpu_percent": self.cpu_percent, "ram_mib": {"ram": self.ram_mib.ram},
++            "source": "mednafen.psx.R3000A.issue+MainRAM", "verified": true
++        });
++        if let Some(io) = &self.io {
++            expected["source"] = json!("mednafen.psx.R3000A.issue+MainRAM+IO");
++            expected["io"] = json!(io);
++        }
++        if launch_id.is_empty()
++            || status["hardware_profile_launch_id"] != launch_id
++            || status["hardware_profile"] != expected
++            || status["state"] != "frozen"
++            || status["adapter"] != "mednafen"
++            || status["system"] != "psx"
++        {
++            return Err("PSX hardware_profile readback differs or is unavailable".into());
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn psx_hardware_profile_domain() {
++        for cpu in [99, 100, 125, 200, 201] {
++            for ram in 1..=9 {
++                let raw = json!({"cpu_percent":cpu,"ram_mib":{"ram":ram}});
++                let parsed = PsxHardwareProfile::parse(&raw, true);
++                assert_eq!(
++                    parsed.is_ok(),
++                    (100..=200).contains(&cpu) && matches!(ram, 2 | 8)
++                );
++                assert!(PsxHardwareProfile::parse(&raw, false).is_err());
++            }
++        }
++        for raw in [
++            json!({"cpu_percent":100.0,"ram_mib":{"ram":2}}),
++            json!({"cpu_percent":100,"ram_mib":{"ram":8,"spu":1}}),
++            json!({"cpu_percent":125,"ram_mib":{"ram":2},"gpu":true}),
++        ] {
++            assert!(PsxHardwareProfile::parse(&raw, true).is_err());
++        }
++    }
++
++    #[test]
++    fn psx_hardware_profile_generation() {
++        let raw = json!({"cpu_percent":125,"ram_mib":{"ram":8}});
++        let profile = PsxHardwareProfile::parse(&raw, true).unwrap();
++        assert_eq!(profile.token(), "125:8");
++        let mut status = json!({"adapter":"mednafen","system":"psx","state":"frozen",
++            "hardware_profile_launch_id":"a","hardware_profile":raw});
++        assert!(profile.admit(&status, "a").is_err());
++        status["hardware_profile"]["source"] = json!("mednafen.psx.R3000A.issue+MainRAM");
++        status["hardware_profile"]["verified"] = json!(true);
++        profile.admit(&status, "a").unwrap();
++        assert!(profile.admit(&status, "b").is_err());
++        for field in [
++            "/adapter",
++            "/system",
++            "/state",
++            "/hardware_profile/ram_mib/ram",
++            "/hardware_profile/cpu_percent",
++            "/hardware_profile/verified",
++            "/hardware_profile/source",
++        ] {
++            let mut bad = status.clone();
++            *bad.pointer_mut(field).unwrap() = Value::Null;
++            assert!(profile.admit(&bad, "a").is_err());
++        }
++    }
++
++    #[test]
++    fn psx_hardware_profile_io_exact_object() {
++        let base = json!({"cpu_percent":125,"ram_mib":{"ram":8}});
++        let io = json!({"cd_read":2,"cd_seek":3,"card_read":4,"card_write":5});
++        let mut raw = base.clone();
++        raw["io"] = io.clone();
++        let profile = PsxHardwareProfile::parse(&raw, true).unwrap();
++        assert_eq!(profile.token(), "125:8:2:3:4:5");
++        assert!(PsxHardwareProfile::parse(&raw, false).is_err());
++        let mut status = json!({"adapter":"mednafen","system":"psx","state":"frozen",
++            "hardware_profile_launch_id":"a","hardware_profile":raw});
++        status["hardware_profile"]["source"] = json!("mednafen.psx.R3000A.issue+MainRAM+IO");
++        status["hardware_profile"]["verified"] = json!(true);
++        profile.admit(&status, "a").unwrap();
++        assert!(profile.admit(&status, "b").is_err());
++        let legacy = PsxHardwareProfile::parse(&base, true).unwrap();
++        assert!(legacy.admit(&status, "a").is_err());
++        for field in ["cd_read", "cd_seek", "card_read", "card_write"] {
++            let mut missing = raw.clone();
++            missing["io"].as_object_mut().unwrap().remove(field);
++            assert!(PsxHardwareProfile::parse(&missing, true).is_err());
++            for value in [json!(0), json!(17), json!(-1), json!(1.0), json!(true),
++                          json!("1"), Value::Null] {
++                let mut bad = raw.clone();
++                bad["io"][field] = value;
++                assert!(PsxHardwareProfile::parse(&bad, true).is_err());
++            }
++            for n in 1..=16 {
++                let mut ok = raw.clone();
++                ok["io"][field] = json!(n);
++                assert!(PsxHardwareProfile::parse(&ok, true).is_ok());
++            }
++            let mut bad = status.clone();
++            bad["hardware_profile"]["io"][field] = json!(1);
++            assert!(profile.admit(&bad, "a").is_err());
++        }
++        let mut extra = io.clone();
++        extra["speed"] = json!(1);
++        for invalid in [json!([2,3,4,5]), Value::Null, json!({}), extra] {
++            raw["io"] = invalid.clone();
++            assert!(PsxHardwareProfile::parse(&raw, true).is_err());
++            let mut bad = status.clone();
++            bad["hardware_profile"]["io"] = invalid;
++            assert!(profile.admit(&bad, "a").is_err());
++        }
++        status["hardware_profile"]["source"] = json!("mednafen.psx.R3000A.issue+MainRAM");
++        assert!(profile.admit(&status, "a").is_err());
++        status["hardware_profile"].as_object_mut().unwrap().remove("io");
++        legacy.admit(&status, "a").unwrap();
++        assert!(profile.admit(&status, "a").is_err());
++        raw["io"] = json!({"cd_read":1,"cd_seek":1,"card_read":1,"card_write":1});
++        let explicit = PsxHardwareProfile::parse(&raw, true).unwrap();
++        assert_eq!(explicit.token(), "125:8:1:1:1:1");
++        assert!(explicit.admit(&status, "a").is_err());
++    }
++}
+diff --git a/src/launch/mednafen.rs b/src/launch/mednafen.rs
+--- a/src/launch/mednafen.rs
++++ b/src/launch/mednafen.rs
+@@ -358,6 +358,14 @@
+ /// firmware files are copied from the shared emucap inventory, and PC-FX additionally receives its
+ /// explicitly validated BIOS path. The user's Mednafen profile is never read or changed.
+ pub fn launch(l: &Launch) -> std::io::Result<u32> {
++    launch_with_psx_profile(l, None)
++}
++
++#[path = "psx_profile.rs"]
++mod psx_profile;
++pub use psx_profile::PsxHardwareProfile;
++
++pub fn launch_with_psx_profile(l: &Launch, profile: Option<&PsxHardwareProfile>) -> std::io::Result<u32> {
+     if l.repeatable && l.module != Some("md") {
+         return Err(Error::new(
+             ErrorKind::InvalidInput,
+@@ -365,6 +373,14 @@
+         ));
+     }
+     let build_metadata = read_build_metadata(l.binary)?;
++    if profile.is_some()
++        && (l.module != Some("psx") || !l.start_frozen
++            || build_metadata.as_ref().map(|m| (m.patchset_sha256.as_str(), m.upstream_revision.as_str()))
++                != Some((psx_profile::PATCHSET, psx_profile::REVISION)))
++    {
++        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
++            "PSX hardware_profile requires the pinned Mednafen build and a frozen PSX launch"));
++    }
+     let runtime_home = prepare_runtime_home_for(l.port, l.runtime)?;
+     let run_binary = if l.explicit_binary {
+         l.binary.to_path_buf()
+@@ -399,6 +415,7 @@
+         },
+         &opts,
+     );
++    spec = spec.env("EMUCAP_PSX_PROFILE", profile.map(PsxHardwareProfile::token).unwrap_or_default());
+     if let Some(metadata) = build_metadata {
+         spec = spec
+             .env("EMUCAP_MEDNAFEN_BINARY_SHA256", metadata.binary_sha256)
+diff --git a/src/bin/emucap-mcp/launch/run.rs b/src/bin/emucap-mcp/launch/run.rs
+--- a/src/bin/emucap-mcp/launch/run.rs
++++ b/src/bin/emucap-mcp/launch/run.rs
+@@ -173,7 +173,17 @@
+         a.nds_backend,
+         adapter_for_system_and_backend(system, a.pc98_backend, a.psx_backend),
+     );
++    let psx_profile = match a.hardware_profile.as_ref() {
++        Some(raw) if adapter == "mednafen" && system == "psx" && module == Some("psx") => {
++            match emucap::launch::mednafen::PsxHardwareProfile::parse(raw, a.start_frozen) {
++                Ok(profile) => Some(profile),
++                Err(reason) => return serde_json::json!({"launched":false,"error_code":"bad_params","reason":reason}),
++            }
++        }
++        _ => None,
++    };
+     let profile = match a.hardware_profile.as_ref() {
++        Some(_) if psx_profile.is_some() => None,
+         None => None,
+         Some(raw) if adapter == "dolphin" => match dolphin_launch::HardwareProfile::parse(system, a.start_frozen, raw) {
+             Ok(profile) => Some(profile),
+@@ -489,7 +499,7 @@
+     let producer_key = Some(front_key.as_str());
+     let mut outcome = match adapter {
+         "mesen2" => launch_mesen(port, producer_key, runtime, system, effective_args),
+-        "mednafen" => launch_mednafen(port, producer_key, runtime, module, effective_args),
++        "mednafen" => launch_mednafen(port, producer_key, runtime, module, effective_args, psx_profile.as_ref()),
+         "flycast" => launch_flycast(port, producer_key, runtime, effective_args),
+         "mame_pc98" => launch_mame(port, producer_key, runtime, effective_args),
+         "np2kai" => launch_np2kai(port, producer_key, runtime, effective_args),
+@@ -617,6 +627,9 @@
+             }
+         },
+         |status| {
++            if let Some(request) = &psx_profile {
++                request.admit(status, &manifest.launch_id)?;
++            }
+             if adapter == "dolphin" {
+                 if let Some(request) = &profile {
+                     request.admit(status, &manifest.launch_id)?;
+@@ -712,7 +725,7 @@
+         return failure;
+     }
+     insert_ready_launch_fields(&mut outcome, &ready_status);
+-    if profile.is_some() {
++    if profile.is_some() || psx_profile.is_some() {
+         outcome["hardware_profile"] = ready_status["hardware_profile"].clone();
+     }
+     if let Some(obj) = outcome.as_object_mut() {
+diff --git a/src/bin/emucap-mcp/launch/mednafen.rs b/src/bin/emucap-mcp/launch/mednafen.rs
+--- a/src/bin/emucap-mcp/launch/mednafen.rs
++++ b/src/bin/emucap-mcp/launch/mednafen.rs
+@@ -10,6 +10,7 @@
+     runtime: RuntimeEnv<'_>,
+     module: Option<&'static str>,
+     a: &LaunchArgs,
++    profile: Option<&emucap::launch::mednafen::PsxHardwareProfile>,
+ ) -> serde_json::Value {
+     let Some(root) = find_repo_root() else {
+         return serde_json::json!({ "launched": false, "error": "emucap repository root was not found; set EMUCAP_REPO_ROOT" });
+@@ -46,7 +47,7 @@
+         start_frozen: a.start_frozen,
+         repeatable,
+     };
+-    match emucap::launch::mednafen::launch(&spec) {
++    match emucap::launch::mednafen::launch_with_psx_profile(&spec, profile) {
+         Ok(pid) => serde_json::json!({
+             "launched": true,
+             "adapter": "mednafen",
+diff --git a/src/live/recording_state_tests.rs b/src/live/recording_state_tests.rs
+--- a/src/live/recording_state_tests.rs
++++ b/src/live/recording_state_tests.rs
+@@ -209,3 +209,55 @@
+         Err(RecordingStateError::UnsafeBoundary)
+     ));
+ }
++
++#[test]
++fn psx_hardware_profile_prevents_replay_across_profiles() {
++    let directory = tempfile::tempdir().unwrap();
++    let store = RuntimeStore::new(directory.path().join("sessions"));
++    let source_path = directory.path().join("source.mss");
++    fs::write(&source_path, b"saved-state").unwrap();
++    let cap = RecordingStateLoadCapability {
++        format: "mednafen-savestate".into(),
++        ..capability()
++    };
++    let state = acquire_recording_state(&source_path, None, &cap).unwrap();
++    let mut source = runtime("launch-test");
++    source.system = "psx".into();
++    source.adapter_id = "mednafen".into();
++    source.emulator_id = "mednafen".into();
++    source.hardware_profile = Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":8}}));
++    let receipt = preserve_state_snapshot(
++        &store,
++        47800,
++        source.clone(),
++        state,
++        120,
++        StateSnapshotBoundary::FrameBoundary,
++    )
++    .unwrap();
++    let acquire = |identity: &RuntimeIdentity| {
++        acquire_managed_recording_state(
++            &store,
++            47800,
++            "launch-test",
++            &receipt.snapshot_id,
++            identity,
++            &cap,
++        )
++    };
++    assert!(acquire(&source).is_ok());
++    for profile in [
++        None,
++        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":2}})),
++        Some(serde_json::json!({"cpu_percent":100,"ram_mib":{"ram":8}})),
++        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":8},
++            "io":{"cd_read":1,"cd_seek":1,"card_read":1,"card_write":1}})),
++    ] {
++        let mut other = source.clone();
++        other.hardware_profile = profile;
++        assert!(matches!(
++            acquire(&other),
++            Err(RecordingStateError::RuntimeMismatch)
++        ));
++    }
++}

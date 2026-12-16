@@ -1,0 +1,110 @@
+{
+  "qualification": false,
+  "scope": "freestanding include / R5 static diagnostic only",
+  "media": {
+    "member": "BOOT.EXE",
+    "exeBytes": 880640,
+    "exeOffsetInDisc": 83968,
+    "functionOffsetInExe": 245788,
+    "functionOffsetInDisc": 329756,
+    "loadBase": 2147549184,
+    "textBytes": 806256,
+    "changedDiscBytes": [
+      329816,
+      329976
+    ],
+    "cueSha256": "7a2d9f1cf2e916b4dfef49e604a5fceb4df44f49f8f255b20834715148146add",
+    "mapSha256": "97e8f4b96c41d1ce7bd20ecb57ea00cad95509ba0aa6e425125522367d439856",
+    "receiptSha256": "836bb16b43df7e6cb982244924c244d769ae109b2882e45cf3478a1532795c32",
+    "componentCppSha256": "8872b9474541ed09abfa3fe839e675d2bb500698ddcf8fe15aaf5ad2409e904e"
+  },
+  "layout": {
+    "state_offset": 68,
+    "scenario_offset": 40,
+    "tick_offset": 4
+  },
+  "symbols": {
+    "vptrComponent": 2148390432,
+    "vptrState": 2148390540,
+    "frameDiagnostics": 2148423000,
+    "completedFrames": 2148423012,
+    "update": 2147798448,
+    "presentState": 2147798076,
+    "advance": 2147799656,
+    "initialized": 2147798840,
+    "ignoreInitialRa": 2147799436,
+    "presentCodeBytes": 840
+  },
+  "builds": {
+    "A": {
+      "elf": "cf684a90fb24bdfe3d4f607e8dc4684d3c66df4ced11cb541003714c5b6b73a2",
+      "text": "db7f3261b6da1ea469af69025d0fbb2d2d0849f72dd955e2f58a70de432704bb",
+      "exe": "46237617a28325724cf6ffdd81c50ca685312836feff46458992e2507b7a9868",
+      "disc": "44acd4f95a7d8481315da0a0e998bf87157e1e5c545b9d3b4e7298ee94c0245e",
+      "componentObject": "12e7278390b9dbf5420a343703f37504d2b57ae5e0c20b1feab77e3b1888e399"
+    },
+    "B": {
+      "elf": "5c58eb92d25f088e9e6bc1d25030d8d3f1b38988feb211f261dcb21c27f82de4",
+      "text": "fc9e921cb5f6aaad1a5c0db65d2c160dec0147df27cc502761acc086103a31cd",
+      "exe": "ef8c368fe1d64c8eb15ae4f7641ff2d75b2fb002e97bcff1a29e5ca65187483a",
+      "disc": "cb281d05af805adc5787ca6a3f78c1edd1e161aab35ea113f4f8e2dcbba99c6a",
+      "componentObject": "f1e06e184a7ca09caff8bec801697b019a954bdf762de84c16491554683f559f"
+    }
+  },
+  "targets": {
+    "A": {
+      "mode": "jalr-delay",
+      "entry": 2147792924,
+      "site": 2147792984,
+      "opcode": 168000,
+      "tickRegister": "g0.v0",
+      "shift": 1,
+      "shiftRegister": "g0.s2",
+      "addSite": 2147792988,
+      "callSite": 2147793324,
+      "callOpcode": 42006537,
+      "callTarget": 2147652012,
+      "revisionSite": 2147793328,
+      "revisionOpcode": 642908161,
+      "resultRegister": "g0.s2",
+      "resultPc": 2147793332,
+      "useSite": 2147793348,
+      "useOpcode": 37759013,
+      "words": [
+        "00029040",
+        "02429021"
+      ],
+      "gain": 3,
+      "symbol": "_ZN21HarnessSceneComponent11PresentCodeEv",
+      "member": "BOOT.EXE",
+      "functionSha256": "5694fb4bb34e3edf597c3f87bb372cb5845587320a207879fb70cc81a35a1f2c"
+    },
+    "B": {
+      "mode": "jalr-delay",
+      "entry": 2147792924,
+      "site": 2147792984,
+      "opcode": 168064,
+      "tickRegister": "g0.v0",
+      "shift": 2,
+      "shiftRegister": "g0.s2",
+      "addSite": 2147792988,
+      "callSite": 2147793324,
+      "callOpcode": 42006537,
+      "callTarget": 2147652012,
+      "revisionSite": 2147793328,
+      "revisionOpcode": 642908161,
+      "resultRegister": "g0.s2",
+      "resultPc": 2147793332,
+      "useSite": 2147793348,
+      "useOpcode": 37759013,
+      "words": [
+        "00029080",
+        "02429021"
+      ],
+      "gain": 5,
+      "symbol": "_ZN21HarnessSceneComponent11PresentCodeEv",
+      "member": "BOOT.EXE",
+      "functionSha256": "0178ad233f138711b74a3e60490d139e5c195053ff6e4d59d2a7a57b9cb0f79a"
+    }
+  }
+}

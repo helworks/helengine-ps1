@@ -1,0 +1,132 @@
+{
+  "qualification": false,
+  "source": {
+    "A": {
+      "scenario": 6,
+      "codeRevision": 1,
+      "codeGain": 3,
+      "byteOffset": 526,
+      "sha256": {
+        "codebase/Harness/HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+        "codebase/Harness/HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3",
+        "scenes/diagnostics/harness-code.helen": "a55921700f4968787bf249af4ee7017945c4e316ff3dd8d882851c382d2e471d"
+      },
+      "componentLines": {
+        "gain": 7,
+        "revision": 5,
+        "update": 87,
+        "advance": 99,
+        "presentState": 127,
+        "branch": 141,
+        "presentCode": 207,
+        "result": 210,
+        "text": 213,
+        "marker": 216
+      },
+      "stateLines": {
+        "advance": 39,
+        "tick": 41
+      }
+    },
+    "B": {
+      "scenario": 6,
+      "codeRevision": 1,
+      "codeGain": 5,
+      "byteOffset": 526,
+      "sha256": {
+        "codebase/Harness/HarnessSceneComponent.cs": "cfc7c32f97fc8e43e44098d6a6823612a63aa701dc8742c87d08c88c15f6f491",
+        "codebase/Harness/HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3",
+        "scenes/diagnostics/harness-code.helen": "a55921700f4968787bf249af4ee7017945c4e316ff3dd8d882851c382d2e471d"
+      },
+      "componentLines": {
+        "gain": 7,
+        "revision": 5,
+        "update": 87,
+        "advance": 99,
+        "presentState": 127,
+        "branch": 141,
+        "presentCode": 207,
+        "result": 210,
+        "text": 213,
+        "marker": 216
+      },
+      "stateLines": {
+        "advance": 39,
+        "tick": 41
+      }
+    }
+  },
+  "sourceEvidence": "Windows baseline plus one-byte B derivation, component SHA-256 cross-checked on Linux for both variants",
+  "attempts": [
+    {
+      "label": "A",
+      "seconds": 147.028,
+      "failure": "CPP1001 PaintCheckpointOperation.PaintCheckpointOperation"
+    },
+    {
+      "label": "no-paint/A",
+      "seconds": 127.076,
+      "failure": "CPP1001 TextMeshPageBindings.Create"
+    },
+    {
+      "label": "fatal-only/A",
+      "seconds": 254.062,
+      "failure": "SDK native-kernel probe, generated-core/system/number.hpp:161:22 std::strtod",
+      "generated": "cache/v2/3813a3c46bfdb597837ecd2f1bbd1b72/b/ps1/Release/release/generated-core",
+      "sha256": {
+        "HarnessSceneComponent.cpp": "4931dba3483035c621844f0aad706cf8c103efda705b562fa7923c5b298849da",
+        "HarnessSceneComponent.hpp": "ee07fd1541e7426fb61d3ab31841fec64b2a469214241d79b1efaca496c097f7",
+        "HarnessState.cpp": "0779b6333e49f100570b32e546839e90d4adcf8188ae024dce8bcc3f52eccd73",
+        "HarnessState.hpp": "b7ea33fdbc6ae75da662e45f84122f5b67fe54cc5d88eefea28573672432f9b1",
+        "runtime/runtime_scene_catalog_manifest.cpp": "3535f90a3e19213159a771badb0c8ad5a4466b6d68f0e2022ae46545c6283e36",
+        "runtime/runtime_code_module_manifest.cpp": "08949e7344bb8ac0dab000807b39e7fe04d44dec41633d3a2d4b263902f1c3ef"
+      },
+      "componentCppLines": {
+        "getScenario": 27,
+        "getState": 97,
+        "update": 150,
+        "presentCode": 179,
+        "gainAndRevision": 183,
+        "presentState": 240
+      },
+      "componentHeaderLines": {
+        "revision": 22,
+        "gain": 24
+      },
+      "stateCppLines": {
+        "getTick": 9,
+        "advance": 59
+      }
+    },
+    {
+      "label": "freestanding",
+      "failure": "HarnessSceneComponent.cpp:111:46 instantiates dynamic_cast in runtime/native_cast.hpp:26:16 with incomplete RoundedRectComponent. RoundedRectComponent.hpp exists but is not included.",
+      "common": {
+        "HarnessSceneComponent.cpp": "4931dba3483035c621844f0aad706cf8c103efda705b562fa7923c5b298849da",
+        "system/number.hpp": "a7ac6ac0e1d42aba01779959015443a2f497edf43a7d0eef014fc8e5ca6e7b69",
+        "gainLine": 24,
+        "codeRevision": 1,
+        "resultLine": 183,
+        "tickGetter": "_ZN12HarnessState8get_TickEv",
+        "relocatableWords": ["8c820004", "03e00008", "00000000"],
+        "provisionalTickOffset": 4
+      },
+      "A": {
+        "seconds": 312.059,
+        "codeGain": 3,
+        "HarnessSceneComponent.hpp": "ee07fd1541e7426fb61d3ab31841fec64b2a469214241d79b1efaca496c097f7",
+        "errorLog": "scene-module-candidates/a56d4c9436d8b75ef30a5213.log",
+        "stateObject": "scene-module-candidates/656b8ec25c970d599457aef9.o",
+        "stateObjectSha256": "49f44b85e13605acb04cf784c0da8d410eae75364639c5ddef5fdea545aa0803"
+      },
+      "B": {
+        "seconds": 310.054,
+        "codeGain": 5,
+        "HarnessSceneComponent.hpp": "e791996bd64973500870a8e0b49e9b7cb9e603b727599c3913e4b778b7da7bee",
+        "errorLog": "scene-module-candidates/bb1052062d240e6d8f08cdcf.log",
+        "stateObject": "scene-module-candidates/dcc71f8c78e17680a2d0ba9b.o",
+        "stateObjectSha256": "086de39f82880714658f434cebde7ac16b624b6834659cb9f5da028628be242e"
+      }
+    }
+  ]
+}

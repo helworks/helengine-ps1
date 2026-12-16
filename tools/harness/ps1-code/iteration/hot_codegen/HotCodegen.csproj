@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseAppHost>false</UseAppHost>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(ConverterRoot)/codegen.dll" Private="false" />
+    <Reference Include="$(ConverterRoot)/cs2.cpp.dll;$(ConverterRoot)/cs2.core.dll;$(ConverterRoot)/Microsoft.CodeAnalysis.dll;$(ConverterRoot)/Microsoft.CodeAnalysis.CSharp.dll;$(ConverterRoot)/Microsoft.CodeAnalysis.Workspaces.dll;$(ConverterRoot)/Microsoft.CodeAnalysis.Workspaces.MSBuild.dll" Private="false" />
+  </ItemGroup>
+</Project>

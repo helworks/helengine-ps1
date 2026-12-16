@@ -1,0 +1,107 @@
+{
+  "date": "2026-12-15",
+  "scene": "harness-code",
+  "platform": "ps1",
+  "qualification": false,
+  "emulatorRun": false,
+  "fullCliCompleted": false,
+  "reference": "measurements.json",
+  "sha256": {
+    "editorDll": "0f03af1b429bcf6b578c18d348d6d613f74677f2a48a68cf0b342bb7dd38e860",
+    "converterDll": "ed37f7f901717723586d5ae4c4889193422fbaafa7f1b87ff918036aadf70a4a",
+    "nativeDriver": "58c18a19dd3267b6207912df0908a0349c663a515af1786b9f75c2d15b5917d4",
+    "originalComponent": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789"
+  },
+  "mipsSymbolAnalysis": {
+    "objects": 590,
+    "workers": 3,
+    "beforeMs": 37094,
+    "afterMs": 31438,
+    "reportSha256": "b8d945ed98c274196ebb1b7caebad6288bae35602ddb8e07565fb4aad8c08096"
+  },
+  "nativeWithBindMounts": {
+    "baseA": {
+      "version": "A",
+      "ms": 53003,
+      "links": 3,
+      "compiled": 0,
+      "sha256": "a9b0036f1ff7c352e98b40e9db7c043871579fbad59cce32bfa94723c71c4fda",
+      "receiptSha256": "3456ad19ff3a8d26901e8394005e42d4f8ec8d1b3413dae1ddc4a8d303087cc9"
+    },
+    "singleA": {
+      "version": "A",
+      "ms": 24908,
+      "links": 1,
+      "compiled": 0,
+      "sha256": "58c18a19dd3267b6207912df0908a0349c663a515af1786b9f75c2d15b5917d4",
+      "receiptSha256": "3456ad19ff3a8d26901e8394005e42d4f8ec8d1b3413dae1ddc4a8d303087cc9"
+    },
+    "editB": {
+      "version": "B",
+      "ms": 29582,
+      "links": 1,
+      "compiled": 2,
+      "sha256": "58c18a19dd3267b6207912df0908a0349c663a515af1786b9f75c2d15b5917d4",
+      "receiptSha256": "93b6828ce22dbaaca904953492ffc2e4d44c4eba0875ff5377cf9bcc5cfaa2dd"
+    }
+  },
+  "residentSession": {
+    "sequence": "ABABA",
+    "validationRun": {
+      "sequence": "ABA",
+      "prepareMs": 1640,
+      "dockerTotalMs": 21657,
+      "editToVerifiedMs": [4407, 5250, 5078],
+      "conversionMs": [3375, 3343, 3171],
+      "nativeMs": [951, 1714, 1717]
+    },
+    "objects": 373,
+    "archiveBytes": 114616320,
+    "checkedProductsPerStep": 7,
+    "workers": 4,
+    "preGenerated": {
+      "prepareMs": 1015,
+      "dockerTotalMs": 10078,
+      "nativeMs": [
+        774,
+        1454,
+        1423,
+        1542,
+        1843
+      ]
+    },
+    "csharp": {
+      "prepareMs": 2047,
+      "dockerTotalMs": 37703,
+      "recompiledObjects": [
+        0,
+        2,
+        2,
+        2,
+        2
+      ],
+      "conversionMs": [
+        3750,
+        3297,
+        3797,
+        3578,
+        4688
+      ],
+      "nativeMs": [
+        1019,
+        1612,
+        1930,
+        2358,
+        3713
+      ],
+      "editToVerifiedMs": [
+        4843,
+        4969,
+        5781,
+        6000,
+        8485
+      ],
+      "medianEditToVerifiedMs": 5890.5
+    }
+  }
+}

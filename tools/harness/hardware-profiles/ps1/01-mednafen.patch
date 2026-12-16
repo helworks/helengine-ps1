@@ -1,0 +1,661 @@
+diff --git a/adapters/mednafen/patches/0040-psx-hardware-profile.patch b/adapters/mednafen/patches/0040-psx-hardware-profile.patch
+new file mode 100644
+--- /dev/null
++++ b/adapters/mednafen/patches/0040-psx-hardware-profile.patch
+@@ -0,0 +1,506 @@
++diff --git a/src/psx/emucap_profile.h b/src/psx/emucap_profile.h
++new file mode 100644
++--- /dev/null
+++++ b/src/psx/emucap_profile.h
++@@ -0,0 +1,88 @@
+++#ifndef EMUCAP_PSX_PROFILE_H
+++#define EMUCAP_PSX_PROFILE_H
+++#include <cstdint>
+++
+++namespace MDFN_IEN_PSX
+++{
+++// Only the CPU's unabsorbed issue slots are accelerated. Device timestamps, cache refill,
+++// bus wait states, GTE and mul/div completion times stay in the original master clock domain.
+++struct PSXProfile
+++{
+++ uint32_t percent = 100;
+++ uint32_t mask = 0x1FFFFF;
+++ uint32_t phase = 0;
+++ bool enabled = false;
+++ bool has_io = false;
+++ uint32_t cd_read = 1, cd_seek = 1, card_read = 1, card_write = 1;
+++
+++ static bool ParseFactor(const char*& s, uint32_t& value)
+++ {
+++  if(*s != ':' || s[1] < '1' || s[1] > '9') return false;
+++  value = s[1] - '0';
+++  s += 2;
+++  if(*s >= '0' && *s <= '9') value = value * 10 + (*s++ - '0');
+++  return value <= 16;
+++ }
+++ uint32_t IOIdentity() const
+++ {
+++  return has_io ? (0x10000U | (cd_read - 1) | ((cd_seek - 1) << 4) |
+++                   ((card_read - 1) << 8) | ((card_write - 1) << 12)) : 0;
+++ }
+++ uint32_t SectorTicks(bool fast, bool data) const
+++ {
+++  const uint32_t factor = data ? cd_read : 1;
+++  return (33868800U / (fast ? 150 : 75) + factor - 1) / factor;
+++ }
+++ int32_t SeekTicks(int32_t ticks, bool data) const
+++ {
+++  return (data && ticks > 0) ? 1 + (ticks - 1) / int32_t(cd_seek) : ticks;
+++ }
+++
+++ bool Configure(const char* token)
+++ {
+++  *this = PSXProfile{};
+++  if(!token || !*token)
+++   return true;
+++  uint32_t n = 0;
+++  for(unsigned i = 0; i < 3; i++)
+++  {
+++   if(token[i] < '0' || token[i] > '9')
+++    return false;
+++   n = 10 * n + (token[i] - '0');
+++  }
+++  if(n < 100 || n > 200 || token[3] != ':' ||
+++     (token[4] != '2' && token[4] != '8'))
+++   return false;
+++  const char* cursor = token + 5;
+++  if(*cursor)
+++  {
+++   uint32_t read, seek, cr, cw;
+++   if(!ParseFactor(cursor, read) || !ParseFactor(cursor, seek) ||
+++      !ParseFactor(cursor, cr) || !ParseFactor(cursor, cw) || *cursor)
+++    return false;
+++   cd_read = read; cd_seek = seek; card_read = cr; card_write = cw;
+++   has_io = true;
+++  }
+++  percent = n;
+++  mask = (token[4] == '8') ? 0x7FFFFF : 0x1FFFFF;
+++  enabled = true;
+++  ResetPhase();
+++  return true;
+++ }
+++
+++ uint32_t Bytes() const { return mask + 1; }
+++ void ResetPhase() { phase = percent - 100; }
+++ uint32_t IssueTicks()
+++ {
+++  if(percent == 100)
+++   return 1;
+++  phase += 100;
+++  if(phase < percent)
+++   return 0;
+++  phase -= percent;
+++  return 1;
+++ }
+++};
+++extern PSXProfile EmucapProfile;
+++}
+++#endif
++diff --git a/src/psx/psx.h b/src/psx/psx.h
++--- a/src/psx/psx.h
+++++ b/src/psx/psx.h
++@@ -30,6 +30,7 @@
++ #include <trio/trio.h>
++ 
++ #include "masmem.h"
+++#include "emucap_profile.h"
++ 
++ //
++ // Comment out these 2 defines for extra speeeeed.
++@@ -150,7 +151,7 @@
++  MDFN_HIDE extern PS_CPU *CPU;
++  MDFN_HIDE extern PS_CDC *CDC;
++  MDFN_HIDE extern PS_SPU *SPU;
++- MDFN_HIDE extern MultiAccessSizeMem<2048 * 1024, false> MainRAM;
+++ MDFN_HIDE extern MultiAccessSizeMem<8 * 1024 * 1024, false> MainRAM;
++ }
++ 
++ 
++diff --git a/src/psx/psx.cpp b/src/psx/psx.cpp
++--- a/src/psx/psx.cpp
+++++ b/src/psx/psx.cpp
++@@ -284,7 +284,22 @@
++ static MultiAccessSizeMem<512 * 1024, false> *BIOSROM = NULL;
++ static MultiAccessSizeMem<65536, false> *PIOMem = NULL;
++ 
++-MultiAccessSizeMem<2048 * 1024, false> MainRAM;
+++MultiAccessSizeMem<8 * 1024 * 1024, false> MainRAM;
+++PSXProfile EmucapProfile;
+++
+++uint32 PSX_EmucapIO(void) { return EmucapProfile.IOIdentity(); }
+++uint32 PSX_EmucapIssuePercent(void) { return EmucapProfile.percent; }
+++uint32 PSX_EmucapRamBytes(void) { return EmucapProfile.Bytes(); }
+++bool PSX_EmucapProfileMapped(void)
+++{
+++ if(!CPU || !EmucapProfile.enabled)
+++  return false;
+++ for(uint32 base : {0U, 0x80000000U, 0xA0000000U})
+++  for(uint32 off = 0; off < 0x800000; off += PS_CPU::FAST_MAP_PSIZE)
+++   if(!CPU->EmucapMapped(base + off, MainRAM.data8 + (off & EmucapProfile.mask)))
+++    return false;
+++ return true;
+++}
++ 
++ static uint32 TextMem_Start;
++ static std::vector<uint8> TextMem;
++@@ -534,16 +549,16 @@
++   if(Access24)
++   {
++    if(IsWrite)
++-    MainRAM.WriteU24(A & 0x1FFFFF, V);
+++    MainRAM.WriteU24(A & EmucapProfile.mask, V);
++    else
++-    V = MainRAM.ReadU24(A & 0x1FFFFF);
+++    V = MainRAM.ReadU24(A & EmucapProfile.mask);
++   }
++   else
++   {
++    if(IsWrite)
++-    MainRAM.Write<T>(A & 0x1FFFFF, V);
+++    MainRAM.Write<T>(A & EmucapProfile.mask, V);
++    else
++-    V = MainRAM.Read<T>(A & 0x1FFFFF);
+++    V = MainRAM.Read<T>(A & EmucapProfile.mask);
++   }
++ 
++   return;
++@@ -894,9 +909,9 @@
++  if(A < 0x00800000)
++  {
++   if(Access24)
++-   return(MainRAM.ReadU24(A & 0x1FFFFF));
+++   return(MainRAM.ReadU24(A & EmucapProfile.mask));
++   else
++-   return(MainRAM.Read<T>(A & 0x1FFFFF));
+++   return(MainRAM.Read<T>(A & EmucapProfile.mask));
++  }
++ 
++  if(A >= 0x1FC00000 && A <= 0x1FC7FFFF)
++@@ -1034,9 +1049,9 @@
++  if(A < 0x00800000)
++  {
++   if(Access24)
++-   MainRAM.WriteU24(A & 0x1FFFFF, V);
+++   MainRAM.WriteU24(A & EmucapProfile.mask, V);
++   else
++-   MainRAM.Write<T>(A & 0x1FFFFF, V);
+++   MainRAM.Write<T>(A & EmucapProfile.mask, V);
++ 
++   return;
++  }
++@@ -1088,7 +1103,8 @@
++ {
++  PSX_PRNG.ResetState();	// Should occur first!
++ 
++- memset(MainRAM.data8, 0, 2048 * 1024);
+++ EmucapProfile.ResetPhase();
+++ memset(MainRAM.data8, 0, EmucapProfile.Bytes());
++ 
++  for(unsigned i = 0; i < 9; i++)
++   SysControl.Regs[i] = 0;
++@@ -1661,6 +1677,9 @@
++ 
++ static MDFN_COLD void InitCommon(std::vector<CDInterface*> *CDInterfaces, const bool IsPSF = false, const bool WantPIOMem = false)
++ {
+++ if(!EmucapProfile.Configure(getenv("EMUCAP_PSX_PROFILE")) ||
+++    (EmucapProfile.enabled && (!CDInterfaces || IsPSF || WantPIOMem)))
+++  throw MDFN_Error(0, _("Invalid PSX hardware profile or non-CD media."));
++  unsigned region;
++  int sls, sle;
++  bool correct_aspect;
++@@ -1752,11 +1771,11 @@
++  else
++   PIOMem = NULL;
++ 
++- for(uint32 ma = 0x00000000; ma < 0x00800000; ma += 2048 * 1024)
++- {
++-  CPU->SetFastMap(MainRAM.data8, 0x00000000 + ma, 2048 * 1024);
++-  CPU->SetFastMap(MainRAM.data8, 0x80000000 + ma, 2048 * 1024);
++-  CPU->SetFastMap(MainRAM.data8, 0xA0000000 + ma, 2048 * 1024);
+++ for(uint32 ma = 0x00000000; ma < 0x00800000; ma += EmucapProfile.Bytes())
+++ {
+++  CPU->SetFastMap(MainRAM.data8, 0x00000000 + ma, EmucapProfile.Bytes());
+++  CPU->SetFastMap(MainRAM.data8, 0x80000000 + ma, EmucapProfile.Bytes());
+++  CPU->SetFastMap(MainRAM.data8, 0xA0000000 + ma, EmucapProfile.Bytes());
++  }
++ 
++  CPU->SetFastMap(BIOSROM->data8, 0x1FC00000, 512 * 1024);
++@@ -1772,7 +1791,7 @@
++ 
++ 
++  MDFNMP_Init(1024, ((uint64)1 << 29) / 1024);
++- MDFNMP_AddRAM(2048 * 1024, 0x00000000, MainRAM.data8);
+++ MDFNMP_AddRAM(EmucapProfile.Bytes(), 0x00000000, MainRAM.data8);
++  //MDFNMP_AddRAM(1024, 0x1F800000, ScratchRAM.data8);
++ 
++  //
++@@ -2231,9 +2250,25 @@
++  }
++ 
++ 
+++ if(EmucapProfile.enabled || (load && !data_only))
+++ {
+++  uint32 percent = load ? 0 : EmucapProfile.percent;
+++  uint32 mask = load ? 0 : EmucapProfile.mask;
+++  uint32 phase = load ? ~0U : EmucapProfile.phase;
+++  uint32 io = load ? 0 : EmucapProfile.IOIdentity();
+++  SFORMAT prof[] = { SFVAR(percent), SFVAR(mask), SFVAR(phase), SFVAR(io), SFEND };
+++  const bool present = MDFNSS_StateAction(sm, load, data_only, prof, "EMUCAP_PSX_PROFILE", !EmucapProfile.enabled);
+++  if(load && (present || EmucapProfile.enabled))
+++  {
+++   if(!EmucapProfile.enabled || percent != EmucapProfile.percent || mask != EmucapProfile.mask || io != EmucapProfile.IOIdentity() || phase >= percent)
+++    throw MDFN_Error(0, _("Incompatible PSX hardware profile."));
+++   EmucapProfile.phase = phase;
+++  }
+++ }
+++
++  SFORMAT StateRegs[] =
++  {
++-  SFPTR8(MainRAM.data8, 1024 * 2048),
+++  SFPTR8(MainRAM.data8, EmucapProfile.Bytes()),
++   SFPTR32(SysControl.Regs, 9),
++ 
++   SFVAR(PSX_PRNG.lcgo),
++diff --git a/src/psx/cpu.h b/src/psx/cpu.h
++--- a/src/psx/cpu.h
+++++ b/src/psx/cpu.h
++@@ -76,6 +76,10 @@
++  enum { FAST_MAP_SHIFT = 16 };
++  enum { FAST_MAP_PSIZE = 1 << FAST_MAP_SHIFT };
++ 
+++ bool EmucapMapped(uint32 address, const uint8* p) const
+++ {
+++  return FastMap[address >> FAST_MAP_SHIFT] + address == reinterpret_cast<uintptr_t>(p);
+++ }
++  void SetFastMap(void *region_mem, uint32 region_address, uint32 region_size);
++ 
++  INLINE void SetEventNT(const pscpu_timestamp_t next_event_ts_arg)
++diff --git a/src/psx/dma.cpp b/src/psx/dma.cpp
++--- a/src/psx/dma.cpp
+++++ b/src/psx/dma.cpp
++@@ -336,7 +336,7 @@
++ 	  if(DMACH[ch].WordCounter == 1)
++ 	   *V = 0xFFFFFF;
++ 	  else
++-	   *V = (DMACH[ch].CurAddr - 4) & 0x1FFFFF;
+++	   *V = (DMACH[ch].CurAddr - 4) & EmucapProfile.mask;
++ 	  break;
++  }
++ 
++@@ -379,7 +379,7 @@
++      break;
++     }
++ 
++-    header = MainRAM.ReadU32(DMACH[ch].CurAddr & 0x1FFFFC);
+++    header = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.mask & ~3U));
++     DMACH[ch].CurAddr = (DMACH[ch].CurAddr + 4) & 0xFFFFFF;
++ 
++     DMACH[ch].WordCounter = header >> 24;
++@@ -434,12 +434,12 @@
++    }
++ 
++    if(CRModeCache & 0x1)
++-    vtmp = MainRAM.ReadU32(DMACH[ch].CurAddr & 0x1FFFFC);
+++    vtmp = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.mask & ~3U));
++ 
++    ChRW(ch, CRModeCache, &vtmp, &voffs);
++ 
++    if(!(CRModeCache & 0x1))
++-    MainRAM.WriteU32((DMACH[ch].CurAddr + (voffs << 2)) & 0x1FFFFC, vtmp);
+++    MainRAM.WriteU32((DMACH[ch].CurAddr + (voffs << 2)) & (EmucapProfile.mask & ~3U), vtmp);
++   }
++ 
++   if(CRModeCache & 0x2)
++@@ -617,7 +617,7 @@
++   }
++   zoom[addr] = 1;
++ 
++-  uint32 header = MainRAM.ReadU32(addr & 0x1FFFFC);
+++  uint32 header = MainRAM.ReadU32(addr & (EmucapProfile.mask & ~3U));
++ 
++   addr = header & 0xFFFFFF;
++ 
++diff --git a/src/psx/debug.cpp b/src/psx/debug.cpp
++--- a/src/psx/debug.cpp
+++++ b/src/psx/debug.cpp
++@@ -263,7 +263,7 @@
++  {
++   while(Length--)
++   {
++-   Address &= 0x1FFFFF;
+++   Address &= EmucapProfile.mask;
++    *Buffer = CPU->PeekMem8(Address);
++    Address++;
++    Buffer++;
++@@ -308,7 +308,7 @@
++  {
++   while(Length--)
++   {
++-   Address &= 0x1FFFFF;
+++   Address &= EmucapProfile.mask;
++    CPU->PokeMem8(Address, *Buffer);
++    Address++;
++    Buffer++;
++@@ -730,7 +730,7 @@
++  MDFNDBG_AddRegGroup(&SPURegsGroup);
++  MDFNDBG_AddRegGroup(&SPUVoicesRegsGroup);
++  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "cpu", "CPU Physical", 32);
++- ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "ram", "CPU Main RAM", 21);
+++ ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "ram", "CPU Main RAM", EmucapProfile.Bytes() == 0x800000 ? 23 : 21);
++  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "spu", "SPU RAM", 19);
++  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "gpu", "GPU RAM", 20);
++  return(true);
++diff --git a/src/psx/cpu.cpp b/src/psx/cpu.cpp
++--- a/src/psx/cpu.cpp
+++++ b/src/psx/cpu.cpp
++@@ -688,7 +688,7 @@
++    if(ReadAbsorb[ReadAbsorbWhich])
++     ReadAbsorb[ReadAbsorbWhich]--;
++    else
++-    timestamp++;
+++    timestamp += EmucapProfile.IssueTicks();
++ 
++    #define DO_LDS() { GPR[LDWhich] = LDValue; ReadAbsorb[LDWhich] = LDAbsorb; ReadFudge = LDWhich; ReadAbsorbWhich |= LDWhich & 0x1F; LDWhich = 0x20; }
++    #define BEGIN_OPF(name) { op_##name:
++diff --git a/src/psx/cdc.cpp b/src/psx/cdc.cpp
++--- a/src/psx/cdc.cpp
+++++ b/src/psx/cdc.cpp
++@@ -1100,5 +1100,5 @@
++  SectorPipe_In++;
++ 
++- PSRCounter += 33868800 / (75 * ((Mode & MODE_SPEED) ? 2 : 1));
+++ PSRCounter += EmucapProfile.SectorTicks(Mode & MODE_SPEED, DriveStatus == DS_READING && !(Mode & (MODE_CDDA | MODE_STRSND)));
++ 
++  if(DriveStatus == DS_PLAYING)
++@@ -1222,5 +1222,5 @@
++       CurSector = std::max<int32>(-150, CurSector - 9);
++ 
++-     PSRCounter = 33868800 / (75 * ((Mode & MODE_SPEED) ? 2 : 1));
+++     PSRCounter = EmucapProfile.SectorTicks(Mode & MODE_SPEED, DriveStatus == DS_READING && !(Mode & (MODE_CDDA | MODE_STRSND)));
++     }
++     else if(DriveStatus == DS_SEEKING_LOGICAL)
++@@ -1871,5 +1871,5 @@
++    SeekTarget = CurSector;
++ 
++-  PSRCounter = 33868800 / (75 * ((Mode & MODE_SPEED) ? 2 : 1)) + CalcSeekTime(CurSector, SeekTarget, DriveStatus != DS_STOPPED, DriveStatus == DS_PAUSED);
+++  PSRCounter = EmucapProfile.SectorTicks(Mode & MODE_SPEED, !(Mode & (MODE_CDDA | MODE_STRSND))) + EmucapProfile.SeekTicks(CalcSeekTime(CurSector, SeekTarget, DriveStatus != DS_STOPPED, DriveStatus == DS_PAUSED), !(Mode & (MODE_CDDA | MODE_STRSND)));
++   HeaderBufValid = false;
++   PreSeekHack(SeekTarget);
++@@ -2231,5 +2231,5 @@
++  SectorPipe_Pos = SectorPipe_In = 0;
++ #endif
++- PSRCounter = CalcSeekTime(CurSector, SeekTarget, DriveStatus != DS_STOPPED, DriveStatus == DS_PAUSED);
+++ PSRCounter = EmucapProfile.SeekTicks(CalcSeekTime(CurSector, SeekTarget, DriveStatus != DS_STOPPED, DriveStatus == DS_PAUSED), !(Mode & (MODE_CDDA | MODE_STRSND)));
++  //HeaderBufValid = false;
++  PreSeekHack(SeekTarget);
++diff --git a/src/psx/frontio.h b/src/psx/frontio.h
++--- a/src/psx/frontio.h
+++++ b/src/psx/frontio.h
++@@ -62,6 +62,8 @@
++  virtual bool GetDSR(void);	// Currently unused.
++ 
++  virtual bool Clock(bool TxD, int32 &dsr_pulse_delay);
+++ // Only a selected memory card with a decoded read/write command can accelerate SIO0.
+++ virtual uint32 CardSpeed(void) const { return 1; }
++ 
++  //
++  //
++@@ -118,6 +120,7 @@
++  private:
++ 
++  void DoDSRIRQ(void);
+++ uint32 BitPeriod(void) const;
++  void CheckStartStopPending(pscpu_timestamp_t timestamp, bool skip_event_set = false);
++ 
++  void MapDevicesToPorts(void);
++diff --git a/src/psx/frontio.cpp b/src/psx/frontio.cpp
++--- a/src/psx/frontio.cpp
+++++ b/src/psx/frontio.cpp
++@@ -365,6 +365,17 @@
++ 
++ static const uint8 ScaleShift[4] = { 0, 0, 4, 6 };
++ 
+++uint32 FrontIO::BitPeriod(void) const
+++{
+++ // Preserve the stock divider (including its minimum) for every other transaction.
+++ const uint32 base = std::max<uint32>(0x20, (Baudrate << ScaleShift[Mode & 0x3]) & ~1);
+++ if(!(Control & 0x2))
+++  return base;
+++ const unsigned port = (Control >> 13) & 1;
+++ const uint32 speed = std::max(Ports[port]->CardSpeed(), MCPorts[port]->CardSpeed());
+++ return (base + speed - 1) / speed;
+++}
+++
++ void FrontIO::CheckStartStopPending(pscpu_timestamp_t timestamp, bool skip_event_set)
++ {
++  //const bool prior_ReceiveInProgress = ReceiveInProgress;
++@@ -391,7 +402,7 @@
++    TransmitBitCounter = 0;
++   }
++ 
++-  ClockDivider = std::max<uint32>(0x20, (Baudrate << ScaleShift[Mode & 0x3]) & ~1); // Minimum of 0x20 is an emulation sanity check to prevent severe performance degradation.
+++  ClockDivider = BitPeriod();
++   //printf("CD: 0x%02x\n", ClockDivider);
++  }
++ 
++@@ -662,7 +673,7 @@
++       }
++      }
++     }
++-    ClockDivider += std::max<uint32>(0x20, (Baudrate << ScaleShift[Mode & 0x3]) & ~1); // Minimum of 0x20 is an emulation sanity check to prevent severe performance degradation.
+++    ClockDivider += BitPeriod();
++    }
++    else
++     break;
++diff --git a/src/psx/input/multitap.h b/src/psx/input/multitap.h
++--- a/src/psx/input/multitap.h
+++++ b/src/psx/input/multitap.h
++@@ -48,6 +48,12 @@
++  //
++  virtual void SetDTR(bool new_dtr) override;
++  virtual bool GetDSR(void) override;
+++ virtual uint32 CardSpeed(void) const override
+++ {
+++  if(!dtr || !mc_mode || full_mode || (unsigned)selected_device >= 4 || !mc_devices[selected_device])
+++   return 1;
+++  return mc_devices[selected_device]->CardSpeed();
+++ }
++  virtual bool Clock(bool TxD, int32 &dsr_pulse_delay) override;
++ 
++  private:
++diff --git a/src/psx/input/memcard.cpp b/src/psx/input/memcard.cpp
++--- a/src/psx/input/memcard.cpp
+++++ b/src/psx/input/memcard.cpp
++@@ -22,6 +22,7 @@
++ // I could find no other commands than 'R', 'W', and 'S' (not sure what 'S' is for, however)
++ 
++ #include "../psx.h"
+++#include "../emucap_profile.h"
++ #include "../frontio.h"
++ #include "memcard.h"
++ 
++@@ -43,6 +44,16 @@
++  //
++  virtual void SetDTR(bool new_dtr) override;
++  virtual bool GetDSR(void) override;
+++ virtual uint32 CardSpeed(void) const override
+++ {
+++  // SetDTR resets phase and count, but the previous command byte may still be latched.
+++  // A negative phase with one last reply pending is still part of the transfer.
+++  if(!dtr || !transmit_count || command_phase == 1)
+++   return 1;
+++  const uint32 speed = command == 'R' ? EmucapProfile.card_read :
+++                       command == 'W' ? EmucapProfile.card_write : 1;
+++  return speed >= 1 && speed <= 16 ? speed : 1;
+++ }
++  virtual bool Clock(bool TxD, int32 &dsr_pulse_delay) override;
++ 
++  //
++@@ -478,7 +489,11 @@
++  }
++ 
++  if(!bitpos && transmit_count)
++-  dsr_pulse_delay = 0x100;
+++ {
+++  // Accelerate ACK latency only. FrontIO still asserts DSR for the standard 32 clocks.
+++  const uint32 speed = CardSpeed();
+++  dsr_pulse_delay = (0x100 + speed - 1) / speed;
+++ }
++ 
++  //SkipDPD: ;
++ 
+diff --git a/adapters/mednafen/build.sh b/adapters/mednafen/build.sh
+--- a/adapters/mednafen/build.sh
++++ b/adapters/mednafen/build.sh
+@@ -185,6 +185,7 @@
+ patch -d "$SRC" -p1 < "$HERE/patches/0037-support-current-mingw-crt.patch"
+ patch -d "$SRC" -p1 < "$HERE/patches/0038-report-psx-gpu-fifo-state-for-dma-direction-1.patch"
+ patch -d "$SRC" -p1 < "$HERE/patches/0039-report-psx-expansion-region-size.patch"
++patch -d "$SRC" -p1 < "$HERE/patches/0040-psx-hardware-profile.patch"
+ 
+ # 3. emucap 소켓 클라이언트
+ cp "$JSON_HEADER" "$SRC/src/drivers/emucap_json.hpp"
+@@ -242,6 +243,7 @@
+     patches/0037-support-current-mingw-crt.patch \
+     patches/0038-report-psx-gpu-fifo-state-for-dma-direction-1.patch \
+     patches/0039-report-psx-expansion-region-size.patch \
++    patches/0040-psx-hardware-profile.patch \
+   emucap.cpp emucap.h emucap_completed_frame.h emucap_driver_frames.h emucap_driver_video.h emucap_driver_video.inc emucap_video_restore.h emucap_atomic_file.h emucap_state_file.h emucap_snapshot.h emucap_frame_output.h emucap_frame_call.h emucap_presentation_surface.h emucap_video_format.h emucap_input.h emucap_live_input.h emucap_input_request.h emucap_rx.h emucap_control_wire.h emucap_control_identity.h emucap_native_control.h emucap_control_owner.h emucap_owned.inl emucap_owned_advance.h emucap_pcfx.h emucap_psx.h emucap_ngp.h ../_common/emucap_front_auth.h \
+   emucap_recording.cpp emucap_recording.h md-repeatable-profile.json \
+   emucap_ngp_debug.h emucap_ngp_debug.inc emucap_json_num.h emucap_json_strings.h \
+@@ -287,6 +289,7 @@
+     patches/0037-support-current-mingw-crt.patch \
+     patches/0038-report-psx-gpu-fifo-state-for-dma-direction-1.patch \
+     patches/0039-report-psx-expansion-region-size.patch \
++    patches/0040-psx-hardware-profile.patch \
+     emucap.cpp emucap.h emucap_completed_frame.h emucap_driver_frames.h emucap_driver_video.h emucap_driver_video.inc emucap_video_restore.h emucap_atomic_file.h emucap_state_file.h emucap_snapshot.h emucap_frame_output.h emucap_frame_call.h emucap_presentation_surface.h emucap_video_format.h emucap_input.h emucap_live_input.h emucap_input_request.h emucap_rx.h emucap_control_wire.h emucap_control_identity.h emucap_native_control.h emucap_control_owner.h emucap_owned.inl emucap_owned_advance.h emucap_pcfx.h emucap_psx.h emucap_ngp.h ../_common/emucap_front_auth.h \
+     emucap_ngp_debug.h emucap_ngp_debug.inc emucap_json_num.h emucap_json_strings.h \
+     emucap_pacing.h emucap_recording.cpp emucap_recording.h md-repeatable-profile.json; do
+diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
+--- a/adapters/mednafen/emucap.cpp
++++ b/adapters/mednafen/emucap.cpp
+@@ -145,7 +145,11 @@
+ // (MDFN_IEN_SS::VDP2::PeekRawReg)과 링크된다(익명 ns 안이면 내부 링키지로 떨어져 미해결).
+ namespace MDFN_IEN_SS { namespace VDP2 { uint16 PeekRawReg(uint32 a); } }
+ // Patch 0039 (psx/psx.cpp): bytes the 0x1F000000 expansion region holds in this session, 0 if open bus.
+-namespace MDFN_IEN_PSX { uint32 PSX_EmucapExpansionBytes(void); }
++namespace MDFN_IEN_PSX { uint32 PSX_EmucapExpansionBytes(void);
++uint32 PSX_EmucapIO(void);
++uint32 PSX_EmucapIssuePercent(void);
++uint32 PSX_EmucapRamBytes(void);
++bool PSX_EmucapProfileMapped(void); }
+ 
+ // Driver pacing hooks injected by build.sh. The driver's RedoFFSF uses emucap_base_speed() as its
+ // normal speed, the real-time syncer skips its wait while emucap_unlimited(), and each sliced
+@@ -2070,7 +2074,7 @@
+ // counts only when this session maps memory there (patch 0039).
+ std::vector<EmucapPsxBatchWindow> psx_batch_windows() {
+   std::vector<EmucapPsxBatchWindow> windows;
+-  for (const auto& window : emucap_psx_batch_windows(MDFN_IEN_PSX::PSX_EmucapExpansionBytes())) {
++  for (const auto& window : emucap_psx_batch_windows(MDFN_IEN_PSX::PSX_EmucapExpansionBytes(), MDFN_IEN_PSX::PSX_EmucapRamBytes())) {
+     AddressSpaceType* space = find_aspace(window.memory_type);
+     if (space && space->size && window.address + window.length <= space->size)
+       windows.push_back(window);
+@@ -2138,7 +2142,7 @@
+     if (range.address > 0xFFFFFFFFULL
+         || !validate_aspace_range(range.memory_type, (uint32)range.address, (long)range.length)
+         || (is_psx() && !emucap_psx_batch_range(range.memory_type, range.address, range.length,
+-                                                MDFN_IEN_PSX::PSX_EmucapExpansionBytes()))) {
++                                                MDFN_IEN_PSX::PSX_EmucapExpansionBytes(), MDFN_IEN_PSX::PSX_EmucapRamBytes()))) {
+       reply_err(id, "bad_params",
+                 ("range " + std::to_string(i) + " is outside an advertised window").c_str());
+       return;
+@@ -3669,6 +3673,45 @@
+              (unsigned)g_input_override.mask(), MAX_SYNC_ADVANCE);
+     std::string resp(buf);
+     append_owned_control_capabilities(resp);
++    const char* psx_profile = getenv("EMUCAP_PSX_PROFILE");
++    if (is_psx() && psx_profile && *psx_profile) {
++      const char* launch_id = getenv("EMUCAP_LAUNCH_ID");
++      const unsigned percent = MDFN_IEN_PSX::PSX_EmucapIssuePercent();
++      const unsigned io = MDFN_IEN_PSX::PSX_EmucapIO();
++      std::string io_token, io_json;
++      if (io) {
++        const char* names[] = {"cd_read", "cd_seek", "card_read", "card_write"};
++        io_json = ",\"io\":{";
++        for (unsigned i = 0; i < 4; ++i) {
++          const auto factor = std::to_string(1 + ((io >> (4 * i)) & 15));
++          io_token += ":" + factor;
++          if (i) io_json += ",";
++          io_json += std::string("\"") + names[i] + "\":" + factor;
++        }
++        io_json += "}";
++      }
++      const unsigned bytes = MDFN_IEN_PSX::PSX_EmucapRamBytes();
++      AddressSpaceType* ram = find_aspace("ram");
++      const unsigned mib = bytes >> 20;
++      const char* stack = getenv("EMUCAP_MEDNAFEN_PATCHSET_SHA256");
++      const char* revision = getenv("EMUCAP_MEDNAFEN_UPSTREAM_REVISION");
++      const bool checked = recording_identity_available() && stack && revision &&
++          !strcmp(stack, EMUCAP_MEDNAFEN_PATCHSET_SHA256) &&
++          !strcmp(revision, EMUCAP_MEDNAFEN_UPSTREAM_REVISION) &&
++          g_frozen && launch_id && *launch_id && has_debugger &&
++          MDFN_IEN_PSX::PSX_EmucapProfileMapped() && ram && ram->size == bytes &&
++          (bytes == 0x200000 || bytes == 0x800000) &&
++          percent >= 100 && percent <= 200 &&
++          std::to_string(percent) + ":" + std::to_string(mib) + io_token == psx_profile;
++      resp.pop_back();
++      resp += ",\"adapter\":\"mednafen\",\"hardware_profile_launch_id\":\"" +
++          json_escape(launch_id ? launch_id : "") +
++          "\",\"hardware_profile\":{\"cpu_percent\":" + std::to_string(percent) +
++          ",\"ram_mib\":{\"ram\":" + std::to_string(mib) +
++          "}" + io_json + ",\"source\":\"mednafen.psx.R3000A.issue+MainRAM" +
++          (io ? "+IO" : "") + "\",\"verified\":" +
++          (checked ? "true" : "false") + "}}";
++    }
+     unsigned short native_mask = 0;
+     const bool native_input = emucap_native_input_read(0, &native_mask);
+     resp.pop_back();
+diff --git a/adapters/mednafen/emucap_psx.h b/adapters/mednafen/emucap_psx.h
+--- a/adapters/mednafen/emucap_psx.h
++++ b/adapters/mednafen/emucap_psx.h
+@@ -52,23 +52,26 @@
+   std::uint64_t length;
+ };
+ 
+-inline std::vector<EmucapPsxBatchWindow> emucap_psx_batch_windows(std::uint64_t expansion_bytes) {
++inline std::vector<EmucapPsxBatchWindow> emucap_psx_batch_windows(std::uint64_t expansion_bytes,
++                                   std::uint64_t ram_bytes = EMUCAP_PSX_RAM_BYTES) {
+   std::vector<EmucapPsxBatchWindow> windows;
+   expansion_bytes = std::min(expansion_bytes, EMUCAP_PSX_EXPANSION_MAX_BYTES);
+   if (expansion_bytes)
+     windows.push_back({"cpu", EMUCAP_PSX_EXPANSION_ADDRESS, expansion_bytes});
+   windows.push_back({"cpu", EMUCAP_PSX_SCRATCHPAD_ADDRESS, EMUCAP_PSX_SCRATCHPAD_BYTES});
+   windows.push_back({"cpu", EMUCAP_PSX_BIOS_ADDRESS, EMUCAP_PSX_BIOS_BYTES});
+-  windows.push_back({"ram", 0, EMUCAP_PSX_RAM_BYTES});
++  if (ram_bytes == EMUCAP_PSX_RAM_BYTES || ram_bytes == 0x800000)
++    windows.push_back({"ram", 0, ram_bytes});
+   windows.push_back({"spu", 0, EMUCAP_PSX_SPU_RAM_BYTES});
+   windows.push_back({"gpu", 0, EMUCAP_PSX_VRAM_BYTES});
+   return windows;
+ }
+ 
+ inline bool emucap_psx_batch_range(const std::string& memory_type, std::uint64_t address,
+-                                   std::uint64_t length, std::uint64_t expansion_bytes) {
++                                   std::uint64_t length, std::uint64_t expansion_bytes,
++                                   std::uint64_t ram_bytes = EMUCAP_PSX_RAM_BYTES) {
+   if (!length) return false;
+-  for (const auto& window : emucap_psx_batch_windows(expansion_bytes)) {
++  for (const auto& window : emucap_psx_batch_windows(expansion_bytes, ram_bytes)) {
+     if (window.memory_type == memory_type && address >= window.address
+         && address - window.address < window.length
+         && length <= window.length - (address - window.address)) return true;
+diff --git a/adapters/mednafen/upstream.lock b/adapters/mednafen/upstream.lock
+--- a/adapters/mednafen/upstream.lock
++++ b/adapters/mednafen/upstream.lock
+@@ -1,4 +1,4 @@
+ MEDNAFEN_VERSION=1.32.1
+ MEDNAFEN_URL=https://mednafen.github.io/releases/files/mednafen-1.32.1.tar.xz
+ MEDNAFEN_SHA256=de7eb94ab66212ae7758376524368a8ab208234b33796625ca630547dbc83832
+-MEDNAFEN_PATCHSET_SHA256=daee4c1dd441cc66dbf9e3c5cc2e339c98dfa263e270b7e5d473fb068d46e40e
++MEDNAFEN_PATCHSET_SHA256=87cebce5021f153f2e2e215a1eef2be55a2222336e0d7e7254f068910beabe37

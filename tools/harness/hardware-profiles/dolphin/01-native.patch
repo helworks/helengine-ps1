@@ -1,0 +1,89 @@
+diff --git a/adapters/dolphin/EmuCap.cpp b/adapters/dolphin/EmuCap.cpp
+--- a/adapters/dolphin/EmuCap.cpp
++++ b/adapters/dolphin/EmuCap.cpp
+@@ -689,6 +689,54 @@
+   return r;
+ }
+ 
++// Generation-scoped hardware profile. Sample the core only with its writers parked.
++bool ProfileActive()
++{
++  return !EnvOr("EMUCAP_DOLPHIN_PROFILE", "").empty();
++}
++
++picojson::object HardwareProfile(Core::System& system, const std::string& system_name)
++{
++  picojson::object out;
++  out["verified"] = picojson::value(false);
++  out["source"] = picojson::value(std::string("dolphin.CoreTiming+MemoryManager"));
++  if (Core::GetState(system) != Core::State::Paused || !s_controlled_start.load())
++    return out;
++  const std::string requested = EnvOr("EMUCAP_DOLPHIN_PROFILE", "");
++  constexpr u32 mib = 1u << 20;
++  const auto parked = Core::EmucapWithParkedMemory(system, 0, [&] {
++    auto& memory = system.GetMemory();
++    const bool wii = system.IsWii();
++    const float oc = system.GetCoreTiming().GetOverclock();
++    const u32 mem1 = memory.GetRamSizeReal();
++    const u32 mem2 = wii ? memory.GetExRamSizeReal() : 0;
++    if (wii != IsWiiSystem(system_name) || (!wii && !IsGameCubeSystem(system_name)) ||
++        !memory.GetRAM() || (wii && !memory.GetEXRAM()) ||
++        !Config::Get(Config::MAIN_OVERCLOCK_ENABLE) ||
++        Config::Get(Config::MAIN_VI_OVERCLOCK_ENABLE) ||
++        !Config::Get(Config::MAIN_RAM_OVERRIDE_ENABLE) ||
++        !(oc >= 1.0f && oc <= 5.0f) ||
++        mem1 % mib || mem1 < 24 * mib || mem1 > 64 * mib ||
++        (wii && (mem2 % mib || mem2 < 64 * mib || mem2 > 128 * mib)))
++      return;
++    const long percent = std::lround(oc * 100.0f);
++    if (std::abs(oc - static_cast<float>(percent) / 100.0f) > 0.000001f)
++      return;
++    picojson::object ram;
++    ram["mem1"] = picojson::value(static_cast<double>(mem1 / mib));
++    if (wii)
++      ram["mem2"] = picojson::value(static_cast<double>(mem2 / mib));
++    out["cpu_percent"] = picojson::value(static_cast<double>(percent));
++    out["ram_mib"] = picojson::value(ram);
++    const auto actual = std::to_string(percent) + ":" + std::to_string(mem1 / mib) + ":" +
++                        std::to_string(mem2 / mib);
++    out["verified"] = picojson::value(!EnvOr("EMUCAP_LAUNCH_ID", "").empty() && actual == requested);
++  });
++  if (!parked)
++    out["verified"] = picojson::value(false);
++  return out;
++}
++
+ // Side-effect-free windows of the flat main address space: MEM1 and, on Wii, MEM2.
+ std::vector<std::pair<u32, u32>> BatchWindows(Core::System& system)
+ {
+@@ -696,7 +744,8 @@
+   auto& memory = system.GetMemory();
+   if (memory.GetRamSizeReal() != 0)
+     windows.emplace_back(MEM1_BASE, memory.GetRamSizeReal());
+-  if (memory.GetExRamSizeReal() != 0)
++  if (memory.GetExRamSizeReal() != 0 &&
++      (!ProfileActive() || (system.IsWii() && memory.GetEXRAM())))
+     windows.emplace_back(MEM2_BASE, memory.GetExRamSizeReal());
+   return windows;
+ }
+@@ -1035,6 +1084,11 @@
+   r["adapter"] = picojson::value(std::string("dolphin-native"));
+   r["frame"] = picojson::value(static_cast<double>(CurrentFrame(system)));
+   r["audio_output"] = picojson::value(AudioOutput());
++  if (ProfileActive())
++  {
++    r["hardware_profile_launch_id"] = picojson::value(EnvOr("EMUCAP_LAUNCH_ID", ""));
++    r["hardware_profile"] = picojson::value(HardwareProfile(system, active_system));
++  }
+   r["execution_speed"] = picojson::value(CurrentPacingPolicy());
+   if (s_controlled_start.load())
+   {
+diff --git a/adapters/dolphin/upstream.lock b/adapters/dolphin/upstream.lock
+--- a/adapters/dolphin/upstream.lock
++++ b/adapters/dolphin/upstream.lock
+@@ -1,4 +1,4 @@
+ DOLPHIN_REPO=https://github.com/dolphin-emu/dolphin.git
+ DOLPHIN_COMMIT=409881c34357d0f105fd473167d15ab0bd9c1628
+ DOLPHIN_HOST_API=8
+-DOLPHIN_PATCHSET_SHA256=72f521e79c0f4653eaa3a1998407c86fab9bb658cded2a522e46a774306361eb
++DOLPHIN_PATCHSET_SHA256=11d1dad6375981f5398cdcf85d2df6e32b1fd47bdd7084f70ccafd133139eaa2

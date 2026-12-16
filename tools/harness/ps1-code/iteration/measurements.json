@@ -1,0 +1,325 @@
+{
+  "date": "2026-12-15",
+  "scenario": "harness-code",
+  "platform": "ps1",
+  "qualification": false,
+  "emulatorRun": false,
+  "originalComponentSha256": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+  "runs": [
+    {
+      "slot": "code-iteration",
+      "label": "a1",
+      "variant": "A",
+      "cliMs": 1350699,
+      "verifiedReuse": false,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": null
+    },
+    {
+      "slot": "code-loop",
+      "label": "fastA",
+      "variant": "A",
+      "cliMs": 661145,
+      "verifiedReuse": false,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": null
+    },
+    {
+      "slot": "code-loop",
+      "label": "fastB",
+      "variant": "B",
+      "cliMs": 299503,
+      "verifiedReuse": false,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": {
+        "scene-module-candidates": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        },
+        "scene-module-candidates/native-kernel/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 0,
+          "different": 0
+        },
+        "native-objects/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        }
+      }
+    },
+    {
+      "slot": "code-iteration",
+      "label": "refreshA",
+      "variant": "A",
+      "cliMs": 359060,
+      "verifiedReuse": true,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": {
+        "scene-module-candidates": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 569,
+          "different": 0
+        },
+        "scene-module-candidates/native-kernel/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 21,
+          "different": 0
+        },
+        "native-objects/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 0,
+          "different": 0
+        }
+      }
+    },
+    {
+      "slot": "code-iteration",
+      "label": "editedB",
+      "variant": "B",
+      "cliMs": 164328,
+      "verifiedReuse": false,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": {
+        "scene-module-candidates": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        },
+        "scene-module-candidates/native-kernel/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 0,
+          "different": 0
+        },
+        "native-objects/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        }
+      }
+    },
+    {
+      "slot": "code-iteration",
+      "label": "restoredA",
+      "variant": "A",
+      "cliMs": 121763,
+      "verifiedReuse": false,
+      "objectCounts": {
+        "scene-module-candidates": 569,
+        "scene-module-candidates/native-kernel/objects": 21,
+        "native-objects/objects": 373
+      },
+      "delta": {
+        "scene-module-candidates": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        },
+        "scene-module-candidates/native-kernel/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 0,
+          "different": 0
+        },
+        "native-objects/objects": {
+          "added": 0,
+          "removed": 0,
+          "rewritten": 2,
+          "different": 1
+        }
+      }
+    }
+  ],
+  "variants": {
+    "A": {
+      "media": {
+        "helengine_ps1.bin": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd",
+        "helengine_ps1.cue": "7a2d9f1cf2e916b4dfef49e604a5fceb4df44f49f8f255b20834715148146add",
+        "helengine_ps1.json": "5442ce0afe4b7bdc5debcdbcad3fd0a1fdf0274d95c9bd933ce7ef17fc544945",
+        "helengine_ps1.elf": "11b42be22941d4ddb35f1e428590fc02c14eb9b7f83cc6d5620a6352eb4f0d0f",
+        "helengine_ps1.ps-exe": "a249562db7df18aa34e1f90422e27f26547b1d2d9ea4188d698f774192f40d84",
+        "helengine_ps1.map": "e25592deef1eadbbe4c15b59e8c5214ea31934d40f3eb029452b57f50a41a423",
+        "scene-modules-receipt.json": "b56ee5dc2d419e4bfb71ace7b71eba7cd55fb90f1fe1c70f3d7a91f7e1786b24"
+      },
+      "candidates": [
+        {
+          "symbol": "_ZN21HarnessSceneComponent11PresentCodeEv",
+          "member": "BOOT.EXE",
+          "functionSha256": "5d0150ea0aa89582ff366a8d4beb1f428dea63ef3045c5048935c059469bdc77",
+          "mode": "jalr-delay",
+          "entry": 2147792608,
+          "site": 2147792668,
+          "opcode": 168000,
+          "tickRegister": "g0.v0",
+          "shift": 1,
+          "shiftRegister": "g0.s2",
+          "addSite": 2147792672,
+          "callSite": 2147793008,
+          "callOpcode": 42006537,
+          "callTarget": 2147651696,
+          "revisionSite": 2147793012,
+          "revisionOpcode": 642908161,
+          "resultRegister": "g0.s2",
+          "resultPc": 2147793016,
+          "useSite": 2147793032,
+          "useOpcode": 37759013,
+          "words": [
+            "00029040",
+            "02429021"
+          ],
+          "gain": 3
+        }
+      ],
+      "source": {
+        "scenario": 6,
+        "codeRevision": 1,
+        "codeGain": 3,
+        "byteOffset": 526,
+        "sha256": {
+          "codebase/Harness/HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+          "codebase/Harness/HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3",
+          "scenes/diagnostics/harness-code.helen": "a55921700f4968787bf249af4ee7017945c4e316ff3dd8d882851c382d2e471d"
+        },
+        "componentLines": {
+          "gain": 7,
+          "revision": 5,
+          "update": 87,
+          "advance": 99,
+          "presentState": 127,
+          "branch": 141,
+          "presentCode": 207,
+          "result": 210,
+          "text": 213,
+          "marker": 216
+        },
+        "stateLines": {
+          "advance": 39,
+          "tick": 41
+        }
+      },
+      "fields": {
+        "state_offset": 68,
+        "scenario_offset": 40,
+        "tick_offset": 4
+      },
+      "heapStart": 2148553108
+    },
+    "B": {
+      "media": {
+        "helengine_ps1.bin": "e3bb2917e636bba00b64a202ff74d00cee4a3de6686abb4cdd7e92821d218c2e",
+        "helengine_ps1.cue": "7a2d9f1cf2e916b4dfef49e604a5fceb4df44f49f8f255b20834715148146add",
+        "helengine_ps1.json": "4dec082a516c975e11398f38617e16eac1aca24c7a78f7a5be59dd7e5352a97b",
+        "helengine_ps1.elf": "1380e7d39a9b7531cded5b120e2b5c1288d18b94d13c6f0c5b4f67624359aab8",
+        "helengine_ps1.ps-exe": "272daea1731bb049c80eee85a90ce5ffc6c0bf7926105bf14c835893ba5e5eb2",
+        "helengine_ps1.map": "e25592deef1eadbbe4c15b59e8c5214ea31934d40f3eb029452b57f50a41a423",
+        "scene-modules-receipt.json": "b56ee5dc2d419e4bfb71ace7b71eba7cd55fb90f1fe1c70f3d7a91f7e1786b24"
+      },
+      "candidates": [
+        {
+          "symbol": "_ZN21HarnessSceneComponent11PresentCodeEv",
+          "member": "BOOT.EXE",
+          "functionSha256": "611e2bd707d10c3f40b1f8df72542a923479f2d24e889e1a7b9d8813181057a5",
+          "mode": "jalr-delay",
+          "entry": 2147792608,
+          "site": 2147792668,
+          "opcode": 168064,
+          "tickRegister": "g0.v0",
+          "shift": 2,
+          "shiftRegister": "g0.s2",
+          "addSite": 2147792672,
+          "callSite": 2147793008,
+          "callOpcode": 42006537,
+          "callTarget": 2147651696,
+          "revisionSite": 2147793012,
+          "revisionOpcode": 642908161,
+          "resultRegister": "g0.s2",
+          "resultPc": 2147793016,
+          "useSite": 2147793032,
+          "useOpcode": 37759013,
+          "words": [
+            "00029080",
+            "02429021"
+          ],
+          "gain": 5
+        }
+      ],
+      "source": {
+        "scenario": 6,
+        "codeRevision": 1,
+        "codeGain": 5,
+        "byteOffset": 526,
+        "sha256": {
+          "codebase/Harness/HarnessSceneComponent.cs": "cfc7c32f97fc8e43e44098d6a6823612a63aa701dc8742c87d08c88c15f6f491",
+          "codebase/Harness/HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3",
+          "scenes/diagnostics/harness-code.helen": "a55921700f4968787bf249af4ee7017945c4e316ff3dd8d882851c382d2e471d"
+        },
+        "componentLines": {
+          "gain": 7,
+          "revision": 5,
+          "update": 87,
+          "advance": 99,
+          "presentState": 127,
+          "branch": 141,
+          "presentCode": 207,
+          "result": 210,
+          "text": 213,
+          "marker": 216
+        },
+        "stateLines": {
+          "advance": 39,
+          "tick": 41
+        }
+      },
+      "fields": {
+        "state_offset": 68,
+        "scenario_offset": 40,
+        "tick_offset": 4
+      },
+      "heapStart": 2148553108
+    }
+  },
+  "discBytes": 966656,
+  "changedBytes": [
+    {
+      "offset": 329500,
+      "A": 64,
+      "B": 128
+    },
+    {
+      "offset": 329660,
+      "A": 3,
+      "B": 5
+    }
+  ]
+}

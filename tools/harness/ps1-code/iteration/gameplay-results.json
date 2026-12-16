@@ -1,0 +1,448 @@
+{
+  "date": "2026-12-15",
+  "scene": "harness-code",
+  "qualification": false,
+  "emulatorRun": false,
+  "initialSource": "A",
+  "medianExcludesInitialBuild": true,
+  "uniqueSources": 7,
+  "sessions": [
+    {
+      "folder": "gameplay-5nls26df",
+      "medianMs": 3929.5,
+      "exportCount": 7,
+      "steps": [
+        {
+          "index": 0,
+          "conversionMs": 2938,
+          "nativeMs": 1735,
+          "editToVerifiedMs": 5094,
+          "recompiled": [],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        },
+        {
+          "index": 1,
+          "conversionMs": 219,
+          "nativeMs": 3513,
+          "editToVerifiedMs": 4172,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "67a8b50b3e5ec6003fd91e97b9ca68dc6fd93376c735d8585c54bb0f5230cea9",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "6b6d204ac82f043929147b60f2c901163a35dc0127138fec2684e21a0bf2f0a1"
+        },
+        {
+          "index": 2,
+          "conversionMs": 297,
+          "nativeMs": 2908,
+          "editToVerifiedMs": 3687,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "cfc7c32f97fc8e43e44098d6a6823612a63aa701dc8742c87d08c88c15f6f491",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "e3bb2917e636bba00b64a202ff74d00cee4a3de6686abb4cdd7e92821d218c2e"
+        },
+        {
+          "index": 3,
+          "conversionMs": 141,
+          "nativeMs": 1405,
+          "editToVerifiedMs": 1985,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "ada46320b2726c3e9b32f1bfa306635204877185bd065e89ca2b1f048cc5c06d",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "da08a48723dc20708e477905b11bcd3008ff4982a99b2389ebf819d5116d1ce9"
+        },
+        {
+          "index": 4,
+          "conversionMs": 125,
+          "nativeMs": 3802,
+          "editToVerifiedMs": 4407,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        }
+      ],
+      "startupMs": 6578,
+      "sequence": [
+        "A",
+        "gain7",
+        "B",
+        "gain9",
+        "A"
+      ]
+    },
+    {
+      "folder": "gameplay-kmmsdsch",
+      "medianMs": 1976.5,
+      "exportCount": 7,
+      "steps": [
+        {
+          "index": 0,
+          "conversionMs": 3062,
+          "nativeMs": 613,
+          "editToVerifiedMs": 4125,
+          "recompiled": [],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        },
+        {
+          "index": 1,
+          "conversionMs": 250,
+          "nativeMs": 1296,
+          "editToVerifiedMs": 2000,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "96f19868c5924a33b0269194d0c497f5da43164a15fafa38e1a391b38cd8fbee"
+        },
+        {
+          "index": 2,
+          "conversionMs": 297,
+          "nativeMs": 847,
+          "editToVerifiedMs": 1969,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ac72589cf5a7372ccda1ebffba8a784f2b49a5b68d07ef7fff39164aa443e8ed"
+        },
+        {
+          "index": 3,
+          "conversionMs": 125,
+          "nativeMs": 1396,
+          "editToVerifiedMs": 1984,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ce4a7d21952025ce7f52026736c9d414cafac92ead1fd9fe547b31193c789ce3"
+        },
+        {
+          "index": 4,
+          "conversionMs": 125,
+          "nativeMs": 836,
+          "editToVerifiedMs": 1422,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        }
+      ],
+      "startupMs": 4969,
+      "sequence": [
+        "A",
+        "method",
+        "method+state",
+        "state",
+        "A"
+      ]
+    },
+    {
+      "folder": "gameplay-dml9zeek",
+      "medianMs": 1179.5,
+      "exportCount": 5,
+      "steps": [
+        {
+          "index": 0,
+          "conversionMs": 3594,
+          "nativeMs": 462,
+          "editToVerifiedMs": 4156,
+          "recompiled": [],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        },
+        {
+          "index": 1,
+          "conversionMs": 234,
+          "nativeMs": 1045,
+          "editToVerifiedMs": 1359,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "96f19868c5924a33b0269194d0c497f5da43164a15fafa38e1a391b38cd8fbee"
+        },
+        {
+          "index": 2,
+          "conversionMs": 265,
+          "nativeMs": 698,
+          "editToVerifiedMs": 1046,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ac72589cf5a7372ccda1ebffba8a784f2b49a5b68d07ef7fff39164aa443e8ed"
+        },
+        {
+          "index": 3,
+          "conversionMs": 157,
+          "nativeMs": 1074,
+          "editToVerifiedMs": 1313,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ce4a7d21952025ce7f52026736c9d414cafac92ead1fd9fe547b31193c789ce3"
+        },
+        {
+          "index": 4,
+          "conversionMs": 125,
+          "nativeMs": 662,
+          "editToVerifiedMs": 875,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        }
+      ],
+      "startupMs": 4688,
+      "sequence": [
+        "A",
+        "method",
+        "method+state",
+        "state",
+        "A"
+      ],
+      "saveToDeliveryMs": [
+        1531,
+        1219,
+        1469,
+        1047
+      ],
+      "saveToDeliveryMedianMs": 1344
+    },
+    {
+      "folder": "gameplay-eyrajodm",
+      "medianMs": 1063,
+      "exportCount": 5,
+      "steps": [
+        {
+          "index": 0,
+          "conversionMs": 2609,
+          "nativeMs": 395,
+          "editToVerifiedMs": 3078,
+          "recompiled": [],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        },
+        {
+          "index": 1,
+          "conversionMs": 235,
+          "nativeMs": 948,
+          "editToVerifiedMs": 1282,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "96f19868c5924a33b0269194d0c497f5da43164a15fafa38e1a391b38cd8fbee"
+        },
+        {
+          "index": 2,
+          "conversionMs": 266,
+          "nativeMs": 593,
+          "editToVerifiedMs": 938,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "d29393a4208f36c4c7e994d8872a3f8c926ec5de8e615272bf9ff40b0eb7acc0",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ac72589cf5a7372ccda1ebffba8a784f2b49a5b68d07ef7fff39164aa443e8ed"
+        },
+        {
+          "index": 3,
+          "conversionMs": 125,
+          "nativeMs": 976,
+          "editToVerifiedMs": 1188,
+          "recompiled": [
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "4483e43b690e32a74a70951bdc6d5e66489726cd2e0a9aa40bb7d8e9a6c202c4"
+          },
+          "discSha256": "ce4a7d21952025ce7f52026736c9d414cafac92ead1fd9fe547b31193c789ce3"
+        },
+        {
+          "index": 4,
+          "conversionMs": 94,
+          "nativeMs": 605,
+          "editToVerifiedMs": 782,
+          "recompiled": [
+            "generated-core/HarnessState.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        }
+      ],
+      "startupMs": 3734,
+      "sequence": [
+        "A",
+        "method",
+        "method+state",
+        "state",
+        "A"
+      ],
+      "saveToDeliveryMs": [
+        1329,
+        1000,
+        1234,
+        844
+      ],
+      "saveToDeliveryMedianMs": 1117
+    },
+    {
+      "folder": "gameplay-398sx6g1",
+      "medianMs": 1320,
+      "exportCount": 5,
+      "steps": [
+        {
+          "index": 0,
+          "conversionMs": 2625,
+          "nativeMs": 406,
+          "editToVerifiedMs": 3110,
+          "recompiled": [],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        },
+        {
+          "index": 1,
+          "conversionMs": 250,
+          "nativeMs": 1016,
+          "editToVerifiedMs": 1344,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "67a8b50b3e5ec6003fd91e97b9ca68dc6fd93376c735d8585c54bb0f5230cea9",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "6b6d204ac82f043929147b60f2c901163a35dc0127138fec2684e21a0bf2f0a1"
+        },
+        {
+          "index": 2,
+          "conversionMs": 281,
+          "nativeMs": 954,
+          "editToVerifiedMs": 1328,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "cfc7c32f97fc8e43e44098d6a6823612a63aa701dc8742c87d08c88c15f6f491",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "e3bb2917e636bba00b64a202ff74d00cee4a3de6686abb4cdd7e92821d218c2e"
+        },
+        {
+          "index": 3,
+          "conversionMs": 172,
+          "nativeMs": 1050,
+          "editToVerifiedMs": 1312,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "ada46320b2726c3e9b32f1bfa306635204877185bd065e89ca2b1f048cc5c06d",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "da08a48723dc20708e477905b11bcd3008ff4982a99b2389ebf819d5116d1ce9"
+        },
+        {
+          "index": 4,
+          "conversionMs": 110,
+          "nativeMs": 977,
+          "editToVerifiedMs": 1172,
+          "recompiled": [
+            "generated-core/GeneratedRuntimeHarnessSceneComponentDeserializer.o",
+            "generated-core/HarnessSceneComponent.o"
+          ],
+          "source": {
+            "HarnessSceneComponent.cs": "62b181ad9e6dde64c072b58942b8d56ecfa904a5fd232b2d879d5444f77dd789",
+            "HarnessState.cs": "b5e61ed10c081ff3d2837e52776f5d247f3a7e5a98a1140d77e838365ff15bf3"
+          },
+          "discSha256": "54020226d8d1dc44ea5912d8451b6feba05ea05e2478b1b2172ea6b3752c2ebd"
+        }
+      ],
+      "startupMs": 3390,
+      "sequence": [
+        "A",
+        "gain7",
+        "B",
+        "gain9",
+        "A"
+      ]
+    }
+  ]
+}
