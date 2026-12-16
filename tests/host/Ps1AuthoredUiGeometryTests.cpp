@@ -69,6 +69,50 @@ static void TestTextRebuildAfterScrollAndClipChanges() {
     }
 }
 
+static void TestSpriteProjection() {
+    Ps1SpriteGeometryKey key{};
+    key.SizeX = 73;
+    key.SizeY = 51;
+    key.Affine[0] = key.Affine[3] = 1.0f;
+    key.Affine[4] = 31.5f;
+    key.Affine[5] = -0.5f;
+    assert(SpriteWorldIsTranslation(key));
+    for (int i = 0; i < 4; ++i) {
+        const float value = key.Affine[i];
+        key.Affine[i] += 0.0001f;
+        assert(!SpriteWorldIsTranslation(key));
+        key.Affine[i] = value;
+    }
+    Ps1UiPoint corners[4]{};
+    for (int step = -180; step <= 180; ++step) {
+        const float a = step * 0.0174532925f;
+        key.Affine[0] = std::cos(a) * -1.375f;
+        key.Affine[1] = std::sin(a) * 0.625f;
+        key.Affine[2] = std::sin(a) - 0.25f;
+        key.Affine[3] = std::cos(a);
+        for (const float pivot : {-0.125f, 0.0f, 0.35f, 0.5f, 1.0f}) {
+            key.Pivot[0] = pivot;
+            key.Pivot[1] = 1.0f - pivot;
+            assert(TryProjectUnrotatedSprite(key, corners));
+            const float* m = key.Affine;
+            for (unsigned i = 0; i < 4; ++i) {
+                const float x = -key.Pivot[0] * key.SizeX + (i & 1 ? key.SizeX : 0);
+                const float y = -key.Pivot[1] * key.SizeY + (i & 2 ? key.SizeY : 0);
+                assert(corners[i].x == x * m[0] + y * m[2] + m[4]);
+                assert(corners[i].y == x * m[1] + y * m[3] + m[5]);
+            }
+        }
+    }
+    key.RotationRadians = 0.01f;
+    assert(!TryProjectUnrotatedSprite(key, corners));
+    key.RotationRadians = 0.0f;
+    key.SizeX = 0;
+    assert(!TryProjectUnrotatedSprite(key, corners));
+    key.SizeX = 1;
+    key.SizeY = -1;
+    assert(!TryProjectUnrotatedSprite(key, corners));
+}
+
 static void TestRetainedRectangles() {
     Ps1RectGeometryCache cache;
     Ps1RectGeometryCache::Mesh scratch;
@@ -306,6 +350,7 @@ int main() {
     TestScreenRounding();
     TestMultilinePacketUpdates();
     TestRetainedRectangles();
+    TestSpriteProjection();
     TestMovingTextLayout();
     // The final physical badge ignores the preceding camera's partial viewport and clip.
     {

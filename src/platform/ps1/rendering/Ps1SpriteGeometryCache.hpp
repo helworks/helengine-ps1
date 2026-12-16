@@ -25,6 +25,31 @@ struct Ps1SpriteGeometryKey {
     Ps1ScreenRect Viewport{};
 };
 
+// A locally unrotated sprite has only two distinct X and Y values.
+// Keep Core's multiply-add order even when the parent reflects or shears it.
+inline bool TryProjectUnrotatedSprite(const Ps1SpriteGeometryKey& key, Ps1UiPoint (&corners)[4]) {
+    if (key.RotationRadians != 0.0f || key.SizeX <= 0 || key.SizeY <= 0) return false;
+    const float width = static_cast<float>(key.SizeX), height = static_cast<float>(key.SizeY);
+    const float left = -key.Pivot[0] * width, top = -key.Pivot[1] * height;
+    const float right = left + width, bottom = top + height;
+    const float* m = key.Affine;
+    const Ps1UiPoint x0{left * m[0], left * m[1]}, x1{right * m[0], right * m[1]};
+    const Ps1UiPoint y0{top * m[2], top * m[3]}, y1{bottom * m[2], bottom * m[3]};
+    const auto project = [&](Ps1UiPoint x, Ps1UiPoint y) {
+        return Ps1UiPoint{x.x + y.x + m[4], x.y + y.y + m[5]};
+    };
+    corners[0] = project(x0, y0);
+    corners[1] = project(x1, y0);
+    corners[2] = project(x0, y1);
+    corners[3] = project(x1, y1);
+    return true;
+}
+
+inline bool SpriteWorldIsTranslation(const Ps1SpriteGeometryKey& key) {
+    const float* m = key.Affine;
+    return m[0] == 1.0f && m[1] == 0.0f && m[2] == 0.0f && m[3] == 1.0f;
+}
+
 // Keeps static sprite geometry without retaining generated-Core objects or allocating per frame.
 class Ps1SpriteGeometryCache {
 public:

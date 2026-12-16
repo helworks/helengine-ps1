@@ -950,13 +950,29 @@ void Ps1RenderManager2D::DrawSprite(::ISpriteDrawable2D* sprite) {
     geometryKey.Viewport = ActiveViewport;
     Ps1UiVertex vertices[4]{};
     if (!SpriteGeometryCache.TryGet(geometryKey, vertices)) {
-        const ::SpriteQuad2D quad = ::Batch2DGeometry::ResolveSpriteQuad(sprite);
-        const Ps1UiPoint corners[4]{
-            {quad.TopLeft.X.ToSingle(), quad.TopLeft.Y.ToSingle()},
-            {quad.TopRight.X.ToSingle(), quad.TopRight.Y.ToSingle()},
-            {quad.BottomLeft.X.ToSingle(), quad.BottomLeft.Y.ToSingle()},
-            {quad.BottomRight.X.ToSingle(), quad.BottomRight.Y.ToSingle()}
-        };
+        Ps1UiPoint corners[4];
+#if HE_CPP_REAL_STORAGE_BITS == 32 && HE_CPP_REAL_ARITHMETIC_BITS == 32
+        const bool projected = TryProjectUnrotatedSprite(geometryKey, corners);
+        if (!projected && SpriteWorldIsTranslation(geometryKey)) {
+            // Core still owns rotation, pivot and implicit texture sizing.
+            const ::SpriteQuad2D local = ::Batch2DGeometry::ResolveSpriteLocalQuad(sprite);
+            const auto translate = [&](const ::float2& point) {
+                return Ps1UiPoint{point.X.ToSingle() + geometryKey.Affine[4],
+                                  point.Y.ToSingle() + geometryKey.Affine[5]};
+            };
+            corners[0] = translate(local.TopLeft);
+            corners[1] = translate(local.TopRight);
+            corners[2] = translate(local.BottomLeft);
+            corners[3] = translate(local.BottomRight);
+        } else if (!projected)
+#endif
+        {
+            const ::SpriteQuad2D quad = ::Batch2DGeometry::ResolveSpriteQuad(sprite);
+            corners[0] = {quad.TopLeft.X.ToSingle(), quad.TopLeft.Y.ToSingle()};
+            corners[1] = {quad.TopRight.X.ToSingle(), quad.TopRight.Y.ToSingle()};
+            corners[2] = {quad.BottomLeft.X.ToSingle(), quad.BottomLeft.Y.ToSingle()};
+            corners[3] = {quad.BottomRight.X.ToSingle(), quad.BottomRight.Y.ToSingle()};
+        }
         if (!TryBuildSpriteQuadFromCorners(corners, geometryKey.Source,
             {static_cast<float>(width), static_cast<float>(height)}, ActiveViewport, vertices)) {
             Reject("PS1_UI_SPRITE_GEOMETRY_REJECTED");
