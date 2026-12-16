@@ -113,5 +113,10 @@ int main()
     cards[0]->SetDTR(true);
     transfer(*cards[0], 0x01, 1, 1, false);
     transfer(*cards[0], 0x42, 1, 1, false);
-    puts("256 direct R/W combinations and four multitap slots passed");
+    assert(EmucapProfile.Configure("8000:256:16:16:16:16"));
+    roundtrip(*cards[0], 0x81, 16, 16);
+    roundtrip(tap, 0x84, 16, 16);
+    assert(EmucapProfile.Configure("100:2"));
+    roundtrip(*cards[0], 0x81, 1, 1);
+    puts("256 direct R/W combinations, four multitap slots and maximum profile passed");
 }

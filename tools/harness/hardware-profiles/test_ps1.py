@@ -5,9 +5,11 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import experiment
 from experiment import digest, media_digest, session
-from hardware import plan
+from hardware import plan, validate_report
 
 
 class Mednafen:
@@ -53,6 +55,8 @@ class Mednafen:
                 digest=media_digest("ps1", cue), size=cue.stat().st_size + cue.with_suffix(".bin").stat().st_size)
             cfg = args["hardware_profile"]
             source = "mednafen.psx.R3000A.issue+MainRAM" + ("+IO" if "io" in cfg else "")
+            if "gpu_percent" in cfg:
+                source += "+GPU"
             profile = dict(deepcopy(cfg), verified=True, source=source)
             host = dict(binary_sha256=digest(Path(self.binary)))
             identity = dict(adapter="mednafen", system="psx", launch_id=self.lid,
@@ -76,7 +80,7 @@ class Mednafen:
             self.ranges = args["ranges"]
             boundary = dict(runtime_generation=self.lid, memory_mapping_epoch="f0#s0", stop_epoch="f0#s0",
                             clocks=[dict(domain="mednafen.frame",value=0)])
-            reply = dict(boundary=boundary, state="frozen", consistency="frozen_boundary",total_bytes=7,
+            reply = dict(boundary=boundary, state="frozen", consistency="frozen_boundary",total_bytes=len(self.ranges),
                          reads=[dict(req,index=i,hex="00") for i,req in enumerate(self.ranges)])
         elif method == "stop":
             reply = dict(stopped=True,launch_id=self.lid)
@@ -117,6 +121,29 @@ class PS1(unittest.TestCase):
                     self.assertNotIn("read_memory_batch", client.calls)
             self.assertTrue(client.closed)
 
+    def test_extended_cpu_and_ram(self):
+        cases = plan("ps1", 8000, {"ram":256}, io={"cd_read":16})
+        self.assertEqual(len(cases), 8)
+        cfg = cases["combined_io"]
+        with self.run_profile("extended", cfg) as (client, report):
+            self.assertEqual(client.args["hardware_profile"], cfg)
+            self.assertEqual(report["effective"]["cpu_percent"], 8000)
+            self.assertEqual(report["effective"]["ram_mib"], {"ram":256})
+            self.assertEqual(report["effective"]["io"]["cd_read"], 16)
+            self.assertEqual([r["address"] for r in client.ranges],
+                             [0x1fffff, 0x200000, 0x3fffff, 0x400000, 0x5fffff, 0x600000,
+                              0x7fffff, 0x800000, 0xffffff, 0x1000000, 0x1ffffff, 0x2000000,
+                              0x3ffffff, 0x4000000, 0x7ffffff, 0x8000000, 0xfffffff])
+        self.assertTrue(client.closed)
+        for cpu in (201, 7999, 8000):
+            self.assertEqual(plan("ps1", cpu)["cpu"]["cpu_percent"], cpu)
+        self.mutated_reply("truncated", "status", lambda reply:
+                           reply["memory_batch_capability"]["windows"][0].update(length=8 << 20), cfg=cfg)
+        self.mutated_reply("clamped", "status", lambda reply:
+                           reply["hardware_profile"].update(cpu_percent=200), cfg=cfg)
+        self.mutated_reply("wrapped", "read_memory_batch", lambda reply:
+                           reply["reads"][-1].update(address=0x7fffff), cfg=cfg)
+
     def test_media_identity(self):
         with self.assertRaises(ValueError):
             with self.run_profile("tamper",plan("ps1",100)["stock"]) as (client, _):
@@ -127,7 +154,8 @@ class PS1(unittest.TestCase):
             media_digest("ps1", self.cue)
 
     def test_invalid_ps1(self):
-        for cpu, ram in ((99,2), (201,8), (125,4), (125,6), (125,16)):
+        for cpu, ram in ((99,2), (8001,8), (8000.0,256), (125,4), (125,6), (125,16),
+                         (125,255), (125,257), (8000,256.0)):
             with self.assertRaises(ValueError):
                 plan("ps1", cpu, {"ram":ram})
 
@@ -219,6 +247,39 @@ class PS1(unittest.TestCase):
                            cfg=cfg)
         self.mutated_reply("io-float-batch","status",lambda r:r["hardware_profile"]["io"].update(cd_seek=3.0),
                            4,cfg)
+
+    def test_gpu_cli_and_persistence(self):
+        # Exercise the real argument parser and session with an in-process client.
+        folder = self.root / "matrix"
+        args = ["experiment.py", "ps1", str(self.bin), str(self.cue), str(folder),
+                "--gpu", "100", "--cpu", "8000", "--ram", "256", "--card-read", "16"]
+        def offline(*args):
+            return session(*args, factory=Mednafen)
+        with patch("sys.argv", args), patch.object(experiment, "session", offline), patch("builtins.print"):
+            experiment.main()
+        reports = {}
+        for directory in folder.iterdir():
+            report = validate_report(json.loads((directory/"hardware.json").read_bytes()))
+            self.assertEqual(report["profile"], directory.name)
+            self.assertFalse(report["ranking_eligible"])
+            reports[directory.name] = report
+        self.assertEqual(len({r["profile_sha256"] for r in reports.values()}), 16)
+        for name in ("gpu","cpu_gpu","ram_gpu","combined_gpu","io_gpu","cpu_io_gpu",
+                     "ram_io_gpu","combined_io_gpu"):
+            self.assertEqual(reports[name]["requested"]["gpu_percent"], 100)
+            self.assertEqual(reports[name]["effective"]["gpu_percent"], 100)
+        self.assertEqual(reports["combined_io_gpu"]["effective"]["source"],
+                         "mednafen.psx.R3000A.issue+MainRAM+IO+GPU")
+
+    def test_gpu_readback_drift(self):
+        cfg = plan("ps1",8000,{"ram":256},gpu_percent=8000)["combined_gpu"]
+        with self.run_profile("gpu-max",cfg) as (client,report):
+            self.assertEqual(client.args["hardware_profile"]["gpu_percent"],8000)
+            self.assertEqual(report["effective"]["source"],"mednafen.psx.R3000A.issue+MainRAM+GPU")
+        self.mutated_reply("gpu-missing","launch",lambda r:r["hardware_profile"].pop("gpu_percent"),cfg=cfg)
+        for i,value in enumerate((100,7999,8000.0,None),1):
+            self.mutated_reply("gpu-"+str(i),"status",
+                               lambda r:r["hardware_profile"].update(gpu_percent=value),i,cfg)
 
     def test_explicit_unscaled_io_is_separate_from_legacy(self):
         matrix = plan("ps1",100,io={"cd_read":1})

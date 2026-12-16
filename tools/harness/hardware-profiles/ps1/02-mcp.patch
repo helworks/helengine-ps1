@@ -2,19 +2,20 @@ diff --git a/src/launch/psx_profile.rs b/src/launch/psx_profile.rs
 new file mode 100644
 --- /dev/null
 +++ b/src/launch/psx_profile.rs
-@@ -0,0 +1,199 @@
-+//! Experimental issue-rate multiplier for the Mednafen R3000A and discrete PSX RAM.
+@@ -0,0 +1,360 @@
++//! Experimental Mednafen PSX CPU, RAM, I/O and GPU profile.
 +use serde::{Deserialize, Serialize};
 +use serde_json::{json, Value};
 +
 +pub const REVISION: &str =
 +    "1.32.1@sha256:de7eb94ab66212ae7758376524368a8ab208234b33796625ca630547dbc83832";
-+pub const PATCHSET: &str = "87cebce5021f153f2e2e215a1eef2be55a2222336e0d7e7254f068910beabe37";
++pub const PATCHSET: &str = "e15e49634da5f7934b93444f3b3e6b097250a3818ce13631548130912ba56cba";
 +
 +#[derive(Debug, Deserialize)]
 +#[serde(deny_unknown_fields)]
 +pub struct PsxHardwareProfile {
 +    cpu_percent: u16,
++    gpu_percent: Option<u16>,
 +    ram_mib: Ram,
 +    io: Option<Io>,
 +}
@@ -31,22 +32,26 @@ new file mode 100644
 +#[derive(Debug, Deserialize)]
 +#[serde(deny_unknown_fields)]
 +struct Ram {
-+    ram: u8,
++    ram: u16,
 +}
 +
 +impl PsxHardwareProfile {
 +    pub fn parse(raw: &Value, start_frozen: bool) -> Result<Self, String> {
 +        // Serde also accepts a positional sequence for a struct and null for Option.
-+        if !raw.is_object() || raw.get("io").is_some_and(|io| !io.is_object()) {
-+            return Err("PSX hardware_profile and optional io must be objects".into());
++        if !raw["ram_mib"].is_object() || raw.get("io").is_some_and(|io| !io.is_object()) {
++            return Err("PSX ram_mib and optional io must be objects".into());
++        }
++        if raw.get("gpu_percent").is_some_and(|n| !n.is_u64()) {
++            return Err("PSX gpu_percent must be an integer".into());
 +        }
 +        let profile: Self = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
 +        if !start_frozen
-+            || !(100..=200).contains(&profile.cpu_percent)
-+            || !matches!(profile.ram_mib.ram, 2 | 8)
++            || !(100..=8000).contains(&profile.cpu_percent)
++            || profile.gpu_percent.is_some_and(|gpu| !(100..=8000).contains(&gpu))
++            || !matches!(profile.ram_mib.ram, 2 | 8 | 256)
 +        {
 +            return Err(
-+                "PSX hardware_profile requires start_frozen, 100..200% and 2 or 8 MiB".into(),
++                "PSX hardware_profile requires start_frozen, CPU and optional GPU at 100..8000% and 2, 8 or 256 MiB".into(),
 +            );
 +        }
 +        if let Some(io) = &profile.io {
@@ -62,23 +67,58 @@ new file mode 100644
 +
 +    pub fn token(&self) -> String {
 +        let base = format!("{}:{}", self.cpu_percent, self.ram_mib.ram);
-+        match &self.io {
++        let base = match &self.io {
 +            None => base,
 +            Some(io) => format!(
 +                "{base}:{}:{}:{}:{}",
 +                io.cd_read, io.cd_seek, io.card_read, io.card_write
 +            ),
++        };
++        match self.gpu_percent {
++            Some(gpu) => format!("{base}:gpu={gpu}"),
++            None => base,
 +        }
 +    }
 +
++    /// A profiled CD boot hashes each physical window exactly once. Keep the shared
++    /// batch limits intact even when the RAM window spans 4096 full-size requests.
++    pub fn admit_windows(
++        &self,
++        capability: Option<&crate::live::memory_batch::MemoryBatchCapability>,
++    ) -> Result<(), String> {
++        let cap = capability.ok_or("PSX hardware_profile requires memory_batch")?;
++        let expected = [
++            ("cpu", 0x1f80_0000, 0x400),
++            ("cpu", 0x1fc0_0000, 0x80000),
++            ("ram", 0, u64::from(self.ram_mib.ram) << 20),
++            ("spu", 0, 0x80000),
++            ("gpu", 0, 0x100000),
++        ];
++        if cap.windows.len() != expected.len()
++            || !expected.iter().all(|&(kind, address, length)| {
++                cap.windows.iter().any(|w| {
++                    w.memory_type == kind && w.address == address && w.length == length
++                })
++            })
++        {
++            return Err("PSX batch windows differ from the requested CD memory layout".into());
++        }
++        Ok(())
++    }
++
 +    pub fn admit(&self, status: &Value, launch_id: &str) -> Result<(), String> {
++        let io_suffix = if self.io.is_some() { "+IO" } else { "" };
++        let gpu_suffix = if self.gpu_percent.is_some() { "+GPU" } else { "" };
 +        let mut expected = json!({
 +            "cpu_percent": self.cpu_percent, "ram_mib": {"ram": self.ram_mib.ram},
-+            "source": "mednafen.psx.R3000A.issue+MainRAM", "verified": true
++            "source": format!("mednafen.psx.R3000A.issue+MainRAM{io_suffix}{gpu_suffix}"),
++            "verified": true
 +        });
 +        if let Some(io) = &self.io {
-+            expected["source"] = json!("mednafen.psx.R3000A.issue+MainRAM+IO");
 +            expected["io"] = json!(io);
++        }
++        if let Some(gpu) = self.gpu_percent {
++            expected["gpu_percent"] = json!(gpu);
 +        }
 +        if launch_id.is_empty()
 +            || status["hardware_profile_launch_id"] != launch_id
@@ -98,25 +138,146 @@ new file mode 100644
 +    use super::*;
 +
 +    #[test]
++    fn psx_hardware_profile_gpu() {
++        let mut raw = json!({"cpu_percent":8000,"ram_mib":{"ram":256}});
++        for bad in [json!(99), json!(8001), json!(65536), json!(-1), json!("125"),
++                    json!(100.0), json!(false), Value::Null] {
++            raw["gpu_percent"] = bad;
++            assert!(PsxHardwareProfile::parse(&raw, true).is_err());
++        }
++        for (gpu, token, suffix) in [
++            (100, "8000:256:gpu=100", "+GPU"),
++            (8000, "8000:256:16:1:2:3:gpu=8000", "+IO+GPU"),
++        ] {
++            raw["gpu_percent"] = json!(gpu);
++            if gpu == 8000 {
++                raw["io"] = json!({"cd_read":16,"cd_seek":1,"card_read":2,"card_write":3});
++            }
++            let profile = PsxHardwareProfile::parse(&raw, true).unwrap();
++            assert_eq!(profile.token(), token);
++            let mut status = json!({"adapter":"mednafen","system":"psx","state":"frozen",
++                "hardware_profile_launch_id":"a","hardware_profile":raw});
++            let source = format!("mednafen.psx.R3000A.issue+MainRAM{suffix}");
++            status["hardware_profile"]["source"] = json!(source);
++            status["hardware_profile"]["verified"] = json!(true);
++            profile.admit(&status, "a").unwrap();
++            status["hardware_profile"]["gpu_percent"] = json!(125);
++            assert!(profile.admit(&status, "a").is_err());
++            status["hardware_profile"]["gpu_percent"] = json!(gpu);
++            status["hardware_profile"]["source"] = json!(source.trim_end_matches("+GPU"));
++            assert!(profile.admit(&status, "a").is_err());
++            status["hardware_profile"].as_object_mut().unwrap().remove("gpu_percent");
++            assert!(profile.admit(&status, "a").is_err());
++        }
++    }
++
++    #[test]
 +    fn psx_hardware_profile_domain() {
-+        for cpu in [99, 100, 125, 200, 201] {
-+            for ram in 1..=9 {
++        for cpu in [99, 100, 125, 200, 201, 7999, 8000, 8001, 65536] {
++            for ram in [0, 1, 2, 3, 4, 7, 8, 9, 16, 32, 64, 128, 255, 256, 257, 65536] {
 +                let raw = json!({"cpu_percent":cpu,"ram_mib":{"ram":ram}});
 +                let parsed = PsxHardwareProfile::parse(&raw, true);
 +                assert_eq!(
 +                    parsed.is_ok(),
-+                    (100..=200).contains(&cpu) && matches!(ram, 2 | 8)
++                    (100..=8000).contains(&cpu) && matches!(ram, 2 | 8 | 256)
 +                );
 +                assert!(PsxHardwareProfile::parse(&raw, false).is_err());
 +            }
 +        }
 +        for raw in [
++            json!({"cpu_percent":8000,"ram_mib":[256]}),
++            json!({"cpu_percent":8000,"ram_mib":{"ram":256.0}}),
++            json!({"cpu_percent":8000.0,"ram_mib":{"ram":256}}),
 +            json!({"cpu_percent":100.0,"ram_mib":{"ram":2}}),
 +            json!({"cpu_percent":100,"ram_mib":{"ram":8,"spu":1}}),
 +            json!({"cpu_percent":125,"ram_mib":{"ram":2},"gpu":true}),
 +        ] {
 +            assert!(PsxHardwareProfile::parse(&raw, true).is_err());
 +        }
++    }
++
++    #[test]
++    fn psx_hardware_profile_save_and_checkpoint() {
++        use crate::live::state_binding::{verify, write_record, BoundContent, ContentBinding};
++        let dir = tempfile::tempdir().unwrap();
++        let mut binding = ContentBinding {
++            adapter: "mednafen".into(),
++            system: "psx".into(),
++            hardware_profile: Some(json!({"cpu_percent":8000,"ram_mib":{"ram":256}})),
++            content: BoundContent {
++                scope: "file".into(),
++                algorithm: "sha256".into(),
++                digest: "b".repeat(64),
++                size: 4096,
++            },
++        };
++        for name in ["save.state", "checkpoint-000000005.state"] {
++            let path = dir.path().join(name);
++            std::fs::write(&path, b"synthetic-state").unwrap();
++            write_record(&path, &binding, "launch-psx").unwrap();
++            verify(&path, &binding).unwrap();
++            let original = binding.hardware_profile.take();
++            for other in [
++                None,
++                Some(json!({"cpu_percent":8000,"ram_mib":{"ram":8}})),
++                Some(json!({"cpu_percent":7999,"ram_mib":{"ram":256}})),
++                Some(json!({"cpu_percent":8000,"ram_mib":{"ram":256},"gpu_percent":100})),
++                Some(json!({"cpu_percent":8000,"ram_mib":{"ram":256},
++                    "io":{"cd_read":1,"cd_seek":1,"card_read":1,"card_write":1}})),
++            ] {
++                binding.hardware_profile = other;
++                let error = verify(&path, &binding).unwrap_err();
++                assert_eq!(error.kind, "hardware_profile_mismatch");
++                assert_eq!(error.details["dispatched"], false);
++            }
++            binding.hardware_profile = original;
++        }
++    }
++
++    #[test]
++    fn psx_hardware_profile_extended_ram() {
++        use crate::live::memory_batch::{BatchRange, MemoryBatchCapability};
++        let raw = json!({"cpu_percent":8000,"ram_mib":{"ram":256},
++            "io":{"cd_read":16,"cd_seek":1,"card_read":2,"card_write":3}});
++        let profile = PsxHardwareProfile::parse(&raw, true).unwrap();
++        assert_eq!(profile.token(), "8000:256:16:1:2:3");
++        let mut status = json!({"adapter":"mednafen","system":"psx","state":"frozen",
++            "hardware_profile_launch_id":"a","hardware_profile":raw});
++        status["hardware_profile"]["source"] = json!("mednafen.psx.R3000A.issue+MainRAM+IO");
++        status["hardware_profile"]["verified"] = json!(true);
++        profile.admit(&status, "a").unwrap();
++        status["hardware_profile"]["ram_mib"]["ram"] = json!(8);
++        assert!(profile.admit(&status, "a").is_err());
++        let hello = json!({
++            "max_ranges":64, "max_range_bytes":65536, "max_total_bytes":65536,
++            "consistency":"frozen_boundary", "halt_kinds":["frame_boundary_park"],
++            "windows":[
++                {"memory_type":"cpu","address":0x1f80_0000,"length":1024},
++                {"memory_type":"cpu","address":0x1fc0_0000,"length":524288},
++                {"memory_type":"ram","address":0,"length":268435456},
++                {"memory_type":"spu","address":0,"length":524288},
++                {"memory_type":"gpu","address":0,"length":1048576}
++            ]
++        });
++        let types = ["cpu", "ram", "spu", "gpu"].map(String::from);
++        let mut cap = MemoryBatchCapability::from_hello(&hello, &types).unwrap();
++        assert!(profile.admit_windows(None).is_err());
++        profile.admit_windows(Some(&cap)).unwrap();
++        let mut range = BatchRange {memory_type:"ram".into(), address:0, length:65536};
++        for page in 0..4096 {
++            range.address = page * 65536;
++            cap.admit(std::slice::from_ref(&range)).unwrap();
++        }
++        range.address += 1;
++        assert!(cap.admit(std::slice::from_ref(&range)).is_err());
++        range.address = 0;
++        range.length += 1;
++        assert!(cap.admit(std::slice::from_ref(&range)).is_err());
++        cap.windows[2].length = 8 << 20;
++        assert!(profile.admit_windows(Some(&cap)).is_err());
++        cap.windows[2].length = 256 << 20;
++        cap.windows[1] = cap.windows[0].clone();
++        assert!(profile.admit_windows(Some(&cap)).is_err());
 +    }
 +
 +    #[test]
@@ -283,7 +444,18 @@ diff --git a/src/bin/emucap-mcp/launch/run.rs b/src/bin/emucap-mcp/launch/run.rs
              if adapter == "dolphin" {
                  if let Some(request) = &profile {
                      request.admit(status, &manifest.launch_id)?;
-@@ -712,7 +725,7 @@
+@@ -651,7 +664,9 @@
+         &ready_status,
+         manifest.execution_profile.as_ref(),
+         link.capabilities(),
+-    ) {
++    ).or_else(|| psx_profile.as_ref().and_then(|profile| {
++        profile.admit_windows(link.capabilities().features.memory_batch.as_ref()).err()
++    })) {
+         let _ = manifest.terminate_owned_processes();
+         let token_cleanup_error = abort_staged_reclaim(link, direct_reclaim);
+         let failure_logs = prepared.abort_preserving_logs();
+@@ -712,7 +727,7 @@
          return failure;
      }
      insert_ready_launch_fields(&mut outcome, &ready_status);
@@ -315,7 +487,7 @@ diff --git a/src/bin/emucap-mcp/launch/mednafen.rs b/src/bin/emucap-mcp/launch/m
 diff --git a/src/live/recording_state_tests.rs b/src/live/recording_state_tests.rs
 --- a/src/live/recording_state_tests.rs
 +++ b/src/live/recording_state_tests.rs
-@@ -209,3 +209,55 @@
+@@ -209,3 +209,58 @@
          Err(RecordingStateError::UnsafeBoundary)
      ));
  }
@@ -358,8 +530,11 @@ diff --git a/src/live/recording_state_tests.rs b/src/live/recording_state_tests.
 +    assert!(acquire(&source).is_ok());
 +    for profile in [
 +        None,
++        Some(serde_json::json!({"cpu_percent":8000,"ram_mib":{"ram":8}})),
++        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":256}})),
 +        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":2}})),
 +        Some(serde_json::json!({"cpu_percent":100,"ram_mib":{"ram":8}})),
++        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":8},"gpu_percent":100})),
 +        Some(serde_json::json!({"cpu_percent":125,"ram_mib":{"ram":8},
 +            "io":{"cd_read":1,"cd_seek":1,"card_read":1,"card_write":1}})),
 +    ] {

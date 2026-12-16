@@ -2,15 +2,16 @@ diff --git a/adapters/mednafen/patches/0040-psx-hardware-profile.patch b/adapter
 new file mode 100644
 --- /dev/null
 +++ b/adapters/mednafen/patches/0040-psx-hardware-profile.patch
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,665 @@
 +diff --git a/src/psx/emucap_profile.h b/src/psx/emucap_profile.h
 +new file mode 100644
 +--- /dev/null
 ++++ b/src/psx/emucap_profile.h
-+@@ -0,0 +1,88 @@
++@@ -0,0 +1,174 @@
 ++#ifndef EMUCAP_PSX_PROFILE_H
 ++#define EMUCAP_PSX_PROFILE_H
 ++#include <cstdint>
+++#include <cstring>
 ++
 ++namespace MDFN_IEN_PSX
 ++{
@@ -23,6 +24,8 @@ new file mode 100644
 ++ uint32_t phase = 0;
 ++ bool enabled = false;
 ++ bool has_io = false;
+++ bool has_gpu = false;
+++ uint32_t gpu_percent = 100, gpu_phase = 0;
 ++ uint32_t cd_read = 1, cd_seek = 1, card_read = 1, card_write = 1;
 ++
 ++ static bool ParseFactor(const char*& s, uint32_t& value)
@@ -53,35 +56,118 @@ new file mode 100644
 ++  *this = PSXProfile{};
 ++  if(!token || !*token)
 ++   return true;
-++  uint32_t n = 0;
-++  for(unsigned i = 0; i < 3; i++)
+++  const char* cursor = token;
+++  uint32_t n = 0, mib = 0;
+++  if(*cursor == '0') return false;
+++  while(*cursor >= '0' && *cursor <= '9')
 ++  {
-++   if(token[i] < '0' || token[i] > '9')
-++    return false;
-++   n = 10 * n + (token[i] - '0');
+++   n = 10 * n + (*cursor++ - '0');
+++   if(n > 8000) return false;
 ++  }
-++  if(n < 100 || n > 200 || token[3] != ':' ||
-++     (token[4] != '2' && token[4] != '8'))
+++  if(n < 100 || *cursor++ != ':' || *cursor == '0') return false;
+++  while(*cursor >= '0' && *cursor <= '9')
+++  {
+++   mib = 10 * mib + (*cursor++ - '0');
+++   if(mib > 256) return false;
+++  }
+++  if(mib != 2 && mib != 8 && mib != 256) return false;
+++  uint32_t read = 1, seek = 1, cr = 1, cw = 1, gpu = 0;
+++  const bool io = *cursor == ':' && cursor[1] >= '0' && cursor[1] <= '9';
+++  if(io && (!ParseFactor(cursor, read) || !ParseFactor(cursor, seek) ||
+++            !ParseFactor(cursor, cr) || !ParseFactor(cursor, cw)))
 ++   return false;
-++  const char* cursor = token + 5;
 ++  if(*cursor)
 ++  {
-++   uint32_t read, seek, cr, cw;
-++   if(!ParseFactor(cursor, read) || !ParseFactor(cursor, seek) ||
-++      !ParseFactor(cursor, cr) || !ParseFactor(cursor, cw) || *cursor)
-++    return false;
-++   cd_read = read; cd_seek = seek; card_read = cr; card_write = cw;
-++   has_io = true;
+++   if(std::strncmp(cursor, ":gpu=", 5)) return false;
+++   cursor += 5;
+++   if(*cursor == '0') return false;
+++   while(*cursor >= '0' && *cursor <= '9')
+++   {
+++    gpu = gpu * 10 + (*cursor++ - '0');
+++    if(gpu > 8000) return false;
+++   }
+++   if(*cursor || gpu < 100) return false;
 ++  }
+++  cd_read = read; cd_seek = seek; card_read = cr; card_write = cw;
+++  has_io = io;
+++  has_gpu = gpu != 0;
+++  gpu_percent = gpu ? gpu : 100;
 ++  percent = n;
-++  mask = (token[4] == '8') ? 0x7FFFFF : 0x1FFFFF;
+++  mask = (mib << 20) - 1;
 ++  enabled = true;
 ++  ResetPhase();
 ++  return true;
 ++ }
 ++
 ++ uint32_t Bytes() const { return mask + 1; }
-++ void ResetPhase() { phase = percent - 100; }
+++ uint32_t BusBytes() const { return Bytes() == 0x10000000 ? Bytes() : 0x800000; }
+++ uint32_t RamBits() const { return Bytes() == 0x10000000 ? 28 : Bytes() == 0x800000 ? 23 : 21; }
+++ // Preserve the 24-bit DMA address register and the controller's bit-23 checks.
+++ uint32_t DmaMask() const { return mask & 0xFFFFFFU; }
+++ bool ValidPhase(uint32_t value) const
+++ {
+++  // Reachable remainders are multiples of gcd(percent, 100).
+++  uint32_t a = percent, b = 100;
+++  while(b) { const uint32_t r = a % b; a = b; b = r; }
+++  return percent >= 100 && percent <= 8000 && value < percent && value % a == 0;
+++ }
+++ uint32_t GpuIdentity() const { return has_gpu ? gpu_percent : 0; }
+++ bool ValidGpuPhase(uint32_t value) const
+++ {
+++  uint32_t a = 2 * gpu_percent, b = 100;
+++  while(b) { const uint32_t r = a % b; a = b; b = r; }
+++  return gpu_percent >= 100 && gpu_percent <= 8000 && value < 100 && value % a == 0;
+++ }
+++ int64_t DrawCredits(int32_t elapsed)
+++ {
+++  if(elapsed <= 0) return 0;
+++  const int64_t scaled = int64_t(elapsed) * 2 * gpu_percent + gpu_phase;
+++  gpu_phase = uint32_t(scaled % 100);
+++  return scaled / 100;
+++ }
+++ static int32_t AddCredits(int32_t current, int64_t credits)
+++ {
+++  const int64_t total = int64_t(current) + credits;
+++  return total > 256 ? 256 : int32_t(total);
+++ }
+++ int32_t DrawBudget(int32_t current, int32_t elapsed)
+++ {
+++  return AddCredits(current, DrawCredits(elapsed));
+++ }
+++ // Scale only drawing. Presentation, dot clocks and timers still see exactly
+++ // one update. Never consume past an incomplete packet or a framebuffer read.
+++ template<class Pending, class Process>
+++ void RunDraw(int32_t& current, int32_t elapsed, Pending pending, Process process)
+++ {
+++  if(elapsed <= 0) return;
+++  if(gpu_percent == 100)
+++  {
+++   current = DrawBudget(current, elapsed);
+++   process();
+++   return;
+++  }
+++  int64_t left = DrawCredits(elapsed);
+++  while(left > 0)
+++  {
+++   const int64_t extra = left > 256 ? 256 : left;
+++   left -= extra;
+++   current = AddCredits(current, extra);
+++   const auto before = pending();
+++   process();
+++   if(!pending()) break;
+++   if(pending() == before)
+++   {
+++    if(current >= 0) break;
+++    // Skip complete slices that cannot yet pay the outstanding drawing debt.
+++    const int64_t skip = (-int64_t(current) - 1) / 256 * 256;
+++    if(skip >= left) break;
+++    current = AddCredits(current, skip);
+++    left -= skip;
+++   }
+++  }
+++  current = AddCredits(current, left);
+++ }
+++ void ResetPhase() { phase = percent - 100; gpu_phase = 0; }
 ++ uint32_t IssueTicks()
 ++ {
 ++  if(percent == 100)
@@ -107,26 +193,43 @@ new file mode 100644
 + 
 + //
 + // Comment out these 2 defines for extra speeeeed.
-+@@ -150,7 +151,7 @@
++@@ -149,7 +150,7 @@
 +  MDFN_HIDE extern PS_CPU *CPU;
 +  MDFN_HIDE extern PS_CDC *CDC;
 +  MDFN_HIDE extern PS_SPU *SPU;
 +- MDFN_HIDE extern MultiAccessSizeMem<2048 * 1024, false> MainRAM;
-++ MDFN_HIDE extern MultiAccessSizeMem<8 * 1024 * 1024, false> MainRAM;
+++ MDFN_HIDE extern MultiAccessSizeMem<256 * 1024 * 1024, false> MainRAM;
 + }
 + 
 + 
 +diff --git a/src/psx/psx.cpp b/src/psx/psx.cpp
 +--- a/src/psx/psx.cpp
 ++++ b/src/psx/psx.cpp
-+@@ -284,7 +284,22 @@
++@@ -284,7 +284,39 @@
 + static MultiAccessSizeMem<512 * 1024, false> *BIOSROM = NULL;
 + static MultiAccessSizeMem<65536, false> *PIOMem = NULL;
 + 
 +-MultiAccessSizeMem<2048 * 1024, false> MainRAM;
-++MultiAccessSizeMem<8 * 1024 * 1024, false> MainRAM;
+++MultiAccessSizeMem<256 * 1024 * 1024, false> MainRAM;
 ++PSXProfile EmucapProfile;
 ++
+++// Word and halfword transactions are naturally aligned. U24 allows any byte address.
+++static INLINE uint32 ReadMainRAM24(uint32 addr)
+++{
+++ const uint32 mask = EmucapProfile.mask;
+++ return MainRAM.data8[addr & mask] | (MainRAM.data8[(addr + 1) & mask] << 8) |
+++        (MainRAM.data8[(addr + 2) & mask] << 16);
+++}
+++
+++static INLINE void WriteMainRAM24(uint32 addr, uint32 value)
+++{
+++ const uint32 mask = EmucapProfile.mask;
+++ for(unsigned i = 0; i < 3; ++i)
+++  MainRAM.data8[(addr + i) & mask] = uint8(value >> (i * 8));
+++}
+++
+++
+++uint32 PSX_EmucapGpu(void) { return EmucapProfile.GpuIdentity(); }
 ++uint32 PSX_EmucapIO(void) { return EmucapProfile.IOIdentity(); }
 ++uint32 PSX_EmucapIssuePercent(void) { return EmucapProfile.percent; }
 ++uint32 PSX_EmucapRamBytes(void) { return EmucapProfile.Bytes(); }
@@ -135,7 +238,7 @@ new file mode 100644
 ++ if(!CPU || !EmucapProfile.enabled)
 ++  return false;
 ++ for(uint32 base : {0U, 0x80000000U, 0xA0000000U})
-++  for(uint32 off = 0; off < 0x800000; off += PS_CPU::FAST_MAP_PSIZE)
+++  for(uint32 off = 0; off < EmucapProfile.BusBytes(); off += PS_CPU::FAST_MAP_PSIZE)
 ++   if(!CPU->EmucapMapped(base + off, MainRAM.data8 + (off & EmucapProfile.mask)))
 ++    return false;
 ++ return true;
@@ -143,15 +246,25 @@ new file mode 100644
 + 
 + static uint32 TextMem_Start;
 + static std::vector<uint8> TextMem;
-+@@ -534,16 +549,16 @@
++@@ -520,7 +552,7 @@
++  if(!IsWrite)
++   timestamp += DMACycleSteal;
++-
+++ // The 2 MiB retail configuration mirrors up to 8 MiB.
++- if(A < 0x00800000)
+++ if(A < EmucapProfile.BusBytes())
++  {
++   if(IsWrite)
++   {
++@@ -534,16 +566,16 @@
 +   if(Access24)
 +   {
 +    if(IsWrite)
 +-    MainRAM.WriteU24(A & 0x1FFFFF, V);
-++    MainRAM.WriteU24(A & EmucapProfile.mask, V);
+++    WriteMainRAM24(A, V);
 +    else
 +-    V = MainRAM.ReadU24(A & 0x1FFFFF);
-++    V = MainRAM.ReadU24(A & EmucapProfile.mask);
+++    V = ReadMainRAM24(A);
 +   }
 +   else
 +   {
@@ -164,31 +277,37 @@ new file mode 100644
 +   }
 + 
 +   return;
-+@@ -894,9 +909,9 @@
-+  if(A < 0x00800000)
++@@ -892,11 +924,11 @@
++ template<typename T, bool Access24> static INLINE uint32 MemPeek(pscpu_timestamp_t timestamp, uint32 A)
++ {
++- if(A < 0x00800000)
+++ if(A < EmucapProfile.BusBytes())
 +  {
 +   if(Access24)
 +-   return(MainRAM.ReadU24(A & 0x1FFFFF));
-++   return(MainRAM.ReadU24(A & EmucapProfile.mask));
+++   return(ReadMainRAM24(A));
 +   else
 +-   return(MainRAM.Read<T>(A & 0x1FFFFF));
 ++   return(MainRAM.Read<T>(A & EmucapProfile.mask));
 +  }
 + 
 +  if(A >= 0x1FC00000 && A <= 0x1FC7FFFF)
-+@@ -1034,9 +1049,9 @@
-+  if(A < 0x00800000)
++@@ -1024,11 +1056,11 @@
++ template<typename T, bool Access24> static INLINE void MemPoke(pscpu_timestamp_t timestamp, uint32 A, T V)
++ {
++- if(A < 0x00800000)
+++ if(A < EmucapProfile.BusBytes())
 +  {
 +   if(Access24)
 +-   MainRAM.WriteU24(A & 0x1FFFFF, V);
-++   MainRAM.WriteU24(A & EmucapProfile.mask, V);
+++   WriteMainRAM24(A, V);
 +   else
 +-   MainRAM.Write<T>(A & 0x1FFFFF, V);
 ++   MainRAM.Write<T>(A & EmucapProfile.mask, V);
 + 
 +   return;
 +  }
-+@@ -1088,7 +1103,8 @@
++@@ -1080,7 +1112,8 @@
 + {
 +  PSX_PRNG.ResetState();	// Should occur first!
 + 
@@ -198,7 +317,7 @@ new file mode 100644
 + 
 +  for(unsigned i = 0; i < 9; i++)
 +   SysControl.Regs[i] = 0;
-+@@ -1661,6 +1677,9 @@
++@@ -1653,6 +1686,9 @@
 + 
 + static MDFN_COLD void InitCommon(std::vector<CDInterface*> *CDInterfaces, const bool IsPSF = false, const bool WantPIOMem = false)
 + {
@@ -208,7 +327,7 @@ new file mode 100644
 +  unsigned region;
 +  int sls, sle;
 +  bool correct_aspect;
-+@@ -1752,11 +1771,11 @@
++@@ -1744,11 +1780,11 @@
 +  else
 +   PIOMem = NULL;
 + 
@@ -217,7 +336,7 @@ new file mode 100644
 +-  CPU->SetFastMap(MainRAM.data8, 0x00000000 + ma, 2048 * 1024);
 +-  CPU->SetFastMap(MainRAM.data8, 0x80000000 + ma, 2048 * 1024);
 +-  CPU->SetFastMap(MainRAM.data8, 0xA0000000 + ma, 2048 * 1024);
-++ for(uint32 ma = 0x00000000; ma < 0x00800000; ma += EmucapProfile.Bytes())
+++ for(uint32 ma = 0x00000000; ma < EmucapProfile.BusBytes(); ma += EmucapProfile.Bytes())
 ++ {
 ++  CPU->SetFastMap(MainRAM.data8, 0x00000000 + ma, EmucapProfile.Bytes());
 ++  CPU->SetFastMap(MainRAM.data8, 0x80000000 + ma, EmucapProfile.Bytes());
@@ -225,7 +344,7 @@ new file mode 100644
 +  }
 + 
 +  CPU->SetFastMap(BIOSROM->data8, 0x1FC00000, 512 * 1024);
-+@@ -1772,7 +1791,7 @@
++@@ -1764,7 +1800,7 @@
 + 
 + 
 +  MDFNMP_Init(1024, ((uint64)1 << 29) / 1024);
@@ -234,7 +353,7 @@ new file mode 100644
 +  //MDFNMP_AddRAM(1024, 0x1F800000, ScratchRAM.data8);
 + 
 +  //
-+@@ -2231,9 +2250,25 @@
++@@ -2223,9 +2259,38 @@
 +  }
 + 
 + 
@@ -248,9 +367,22 @@ new file mode 100644
 ++  const bool present = MDFNSS_StateAction(sm, load, data_only, prof, "EMUCAP_PSX_PROFILE", !EmucapProfile.enabled);
 ++  if(load && (present || EmucapProfile.enabled))
 ++  {
-++   if(!EmucapProfile.enabled || percent != EmucapProfile.percent || mask != EmucapProfile.mask || io != EmucapProfile.IOIdentity() || phase >= percent)
+++   if(!EmucapProfile.enabled || percent != EmucapProfile.percent || mask != EmucapProfile.mask || io != EmucapProfile.IOIdentity() || !EmucapProfile.ValidPhase(phase))
 ++    throw MDFN_Error(0, _("Incompatible PSX hardware profile."));
 ++   EmucapProfile.phase = phase;
+++  }
+++ }
+++ if(EmucapProfile.has_gpu || (load && !data_only))
+++ {
+++  uint32 rate = load ? 0 : EmucapProfile.GpuIdentity();
+++  uint32 fraction = load ? ~0U : EmucapProfile.gpu_phase;
+++  SFORMAT draw[] = { SFVAR(rate), SFVAR(fraction), SFEND };
+++  const bool present = MDFNSS_StateAction(sm, load, data_only, draw, "EMUCAP_PSX_GPU", !EmucapProfile.has_gpu);
+++  if(load && (present || EmucapProfile.has_gpu))
+++  {
+++   if(!EmucapProfile.has_gpu || rate != EmucapProfile.GpuIdentity() || !EmucapProfile.ValidGpuPhase(fraction))
+++    throw MDFN_Error(0, _("Incompatible PSX GPU profile."));
+++   EmucapProfile.gpu_phase = fraction;
 ++  }
 ++ }
 ++
@@ -283,7 +415,7 @@ new file mode 100644
 + 	   *V = 0xFFFFFF;
 + 	  else
 +-	   *V = (DMACH[ch].CurAddr - 4) & 0x1FFFFF;
-++	   *V = (DMACH[ch].CurAddr - 4) & EmucapProfile.mask;
+++	   *V = (DMACH[ch].CurAddr - 4) & EmucapProfile.DmaMask();
 + 	  break;
 +  }
 + 
@@ -292,7 +424,7 @@ new file mode 100644
 +     }
 + 
 +-    header = MainRAM.ReadU32(DMACH[ch].CurAddr & 0x1FFFFC);
-++    header = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.mask & ~3U));
+++    header = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.DmaMask() & ~3U));
 +     DMACH[ch].CurAddr = (DMACH[ch].CurAddr + 4) & 0xFFFFFF;
 + 
 +     DMACH[ch].WordCounter = header >> 24;
@@ -301,13 +433,13 @@ new file mode 100644
 + 
 +    if(CRModeCache & 0x1)
 +-    vtmp = MainRAM.ReadU32(DMACH[ch].CurAddr & 0x1FFFFC);
-++    vtmp = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.mask & ~3U));
+++    vtmp = MainRAM.ReadU32(DMACH[ch].CurAddr & (EmucapProfile.DmaMask() & ~3U));
 + 
 +    ChRW(ch, CRModeCache, &vtmp, &voffs);
 + 
 +    if(!(CRModeCache & 0x1))
 +-    MainRAM.WriteU32((DMACH[ch].CurAddr + (voffs << 2)) & 0x1FFFFC, vtmp);
-++    MainRAM.WriteU32((DMACH[ch].CurAddr + (voffs << 2)) & (EmucapProfile.mask & ~3U), vtmp);
+++    MainRAM.WriteU32((DMACH[ch].CurAddr + (voffs << 2)) & (EmucapProfile.DmaMask() & ~3U), vtmp);
 +   }
 + 
 +   if(CRModeCache & 0x2)
@@ -316,14 +448,14 @@ new file mode 100644
 +   zoom[addr] = 1;
 + 
 +-  uint32 header = MainRAM.ReadU32(addr & 0x1FFFFC);
-++  uint32 header = MainRAM.ReadU32(addr & (EmucapProfile.mask & ~3U));
+++  uint32 header = MainRAM.ReadU32(addr & (EmucapProfile.DmaMask() & ~3U));
 + 
 +   addr = header & 0xFFFFFF;
 + 
 +diff --git a/src/psx/debug.cpp b/src/psx/debug.cpp
 +--- a/src/psx/debug.cpp
 ++++ b/src/psx/debug.cpp
-+@@ -263,7 +263,7 @@
++@@ -273,7 +273,7 @@
 +  {
 +   while(Length--)
 +   {
@@ -332,7 +464,7 @@ new file mode 100644
 +    *Buffer = CPU->PeekMem8(Address);
 +    Address++;
 +    Buffer++;
-+@@ -308,7 +308,7 @@
++@@ -318,7 +318,7 @@
 +  {
 +   while(Length--)
 +   {
@@ -341,12 +473,12 @@ new file mode 100644
 +    CPU->PokeMem8(Address, *Buffer);
 +    Address++;
 +    Buffer++;
-+@@ -730,7 +730,7 @@
++@@ -740,7 +740,7 @@
 +  MDFNDBG_AddRegGroup(&SPURegsGroup);
 +  MDFNDBG_AddRegGroup(&SPUVoicesRegsGroup);
 +  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "cpu", "CPU Physical", 32);
 +- ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "ram", "CPU Main RAM", 21);
-++ ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "ram", "CPU Main RAM", EmucapProfile.Bytes() == 0x800000 ? 23 : 21);
+++ ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "ram", "CPU Main RAM", EmucapProfile.RamBits());
 +  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "spu", "SPU RAM", 19);
 +  ASpace_Add(GetAddressSpaceBytes, PutAddressSpaceBytes, "gpu", "GPU RAM", 20);
 +  return(true);
@@ -509,6 +641,33 @@ new file mode 100644
 + 
 +  //SkipDPD: ;
 + 
++diff --git a/src/psx/gpu.cpp b/src/psx/gpu.cpp
++--- a/src/psx/gpu.cpp
+++++ b/src/psx/gpu.cpp
++@@ -383,4 +383,5 @@
++-
+++
++  DrawTimeAvail = 0;
+++ EmucapProfile.gpu_phase = 0;
++-
+++
++  lastts = 0;
++@@ -1143,10 +1144,7 @@
++   goto TheEnd;
++-
+++
++- DrawTimeAvail += sys_clocks << 1;
++-
++- if(DrawTimeAvail > 256)
++-  DrawTimeAvail = 256;
++-
++- ProcessFIFO();
+++ EmucapProfile.RunDraw(DrawTimeAvail, sys_clocks,
+++                        []() { return BlitterFIFO.CanRead(); },
+++                        []() { ProcessFIFO(); });
++-
+++
++  //puts("GPU Update Start");
 diff --git a/adapters/mednafen/build.sh b/adapters/mednafen/build.sh
 --- a/adapters/mednafen/build.sh
 +++ b/adapters/mednafen/build.sh
@@ -539,12 +698,13 @@ diff --git a/adapters/mednafen/build.sh b/adapters/mednafen/build.sh
 diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
 --- a/adapters/mednafen/emucap.cpp
 +++ b/adapters/mednafen/emucap.cpp
-@@ -145,7 +145,11 @@
+@@ -145,7 +145,12 @@
  // (MDFN_IEN_SS::VDP2::PeekRawReg)과 링크된다(익명 ns 안이면 내부 링키지로 떨어져 미해결).
  namespace MDFN_IEN_SS { namespace VDP2 { uint16 PeekRawReg(uint32 a); } }
  // Patch 0039 (psx/psx.cpp): bytes the 0x1F000000 expansion region holds in this session, 0 if open bus.
 -namespace MDFN_IEN_PSX { uint32 PSX_EmucapExpansionBytes(void); }
 +namespace MDFN_IEN_PSX { uint32 PSX_EmucapExpansionBytes(void);
++uint32 PSX_EmucapGpu(void);
 +uint32 PSX_EmucapIO(void);
 +uint32 PSX_EmucapIssuePercent(void);
 +uint32 PSX_EmucapRamBytes(void);
@@ -552,7 +712,7 @@ diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
  
  // Driver pacing hooks injected by build.sh. The driver's RedoFFSF uses emucap_base_speed() as its
  // normal speed, the real-time syncer skips its wait while emucap_unlimited(), and each sliced
-@@ -2070,7 +2074,7 @@
+@@ -2070,7 +2075,7 @@
  // counts only when this session maps memory there (patch 0039).
  std::vector<EmucapPsxBatchWindow> psx_batch_windows() {
    std::vector<EmucapPsxBatchWindow> windows;
@@ -561,7 +721,7 @@ diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
      AddressSpaceType* space = find_aspace(window.memory_type);
      if (space && space->size && window.address + window.length <= space->size)
        windows.push_back(window);
-@@ -2138,7 +2142,7 @@
+@@ -2138,7 +2143,7 @@
      if (range.address > 0xFFFFFFFFULL
          || !validate_aspace_range(range.memory_type, (uint32)range.address, (long)range.length)
          || (is_psx() && !emucap_psx_batch_range(range.memory_type, range.address, range.length,
@@ -570,7 +730,58 @@ diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
        reply_err(id, "bad_params",
                  ("range " + std::to_string(i) + " is outside an advertised window").c_str());
        return;
-@@ -3669,6 +3673,45 @@
+@@ -2291,6 +2296,10 @@
+ // (Mesen/PC-98 어댑터도 안 쓴다) 여기서 쓰지 않는다. 거대 hex 와이어 전송 없이 어댑터가 파일에 직접 써서
+ // 512KB+ VRAM 등 벌크를 한 번에 export한다(read_memory 인라인 hex 한계 우회). base_address는 명명 공간 내
+ // 오프셋 기준이라 0(read_memory(memory_type=name, address=offset)와 같은 주소계).
++static bool psx256_active() {
++  return is_psx() && MDFN_IEN_PSX::PSX_EmucapRamBytes() == 0x10000000U;
++}
++
+ void handle_dump_memory(long id, const std::string& line) {
+   if (!CurGame || !CurGame->Debugger || !CurGame->Debugger->AddressSpaces) {
+     reply_err(id, "unsupported", "dump_memory requires debugger address spaces");
+@@ -2298,4 +2307,11 @@
+   }
+   std::string dir;
+   if (!json_path_arg(id, line, "path", dir)) return;
++  if (psx256_active()) {
++    const auto* ram = find_aspace("ram");
++    if (!ram || ram->size != 0x10000000U || !MDFN_IEN_PSX::PSX_EmucapProfileMapped()) {
++      reply_err(id, "bad_state", "PSX 256 MiB RAM mapping is incomplete");
++      return;
++    }
++  }
+   if (!mkdir_p(dir)) { reply_err(id, "io_error", "failed to create directory"); return; }
+@@ -2308,7 +2324,8 @@
+     for (auto& as : *CurGame->Debugger->AddressSpaces) {
+       // PSX "cpu"(4GB)·Saturn "physical"(128MB) 같은 합성 공간은 캡을 넘어 건너뛴다. 거대 .bin을
+       // 만들지도, 조용히 빠뜨리지도 않고 skipped로 알린다. 전용 RAM/VRAM은 전부 이 아래라 export됨.
+-      if (as.size > DUMP_MAX_REGION_BYTES) {
++      if (as.size > DUMP_MAX_REGION_BYTES &&
++          !(as.name == "ram" && as.size == 0x10000000U && psx256_active())) {
+         char sb[160];
+         snprintf(sb, sizeof(sb), "%s{\"name\":\"%s\",\"size\":%llu}",
+                  skipped.empty() ? "" : ",", json_escape(as.name).c_str(),
+@@ -2521,7 +2538,7 @@
+       if (output) blocks[3] = output->encode();
+     }
+     const auto snapshot = EmucapSnapshot::encode(staged.map(), staged.map_size(),
+-        EmucapSnapshot::identity(MDFNGameInfo->shortname, MDFNGameInfo->MD5), blocks);
++        EmucapSnapshot::identity(MDFNGameInfo->shortname, MDFNGameInfo->MD5), blocks, psx256_active());
+     EmucapAtomicFile::write(path, snapshot.data(), snapshot.size());
+   } catch (std::exception& e) { reply_err(id, "io_error", e.what()); return; }
+   reply_ok(id, "{\"status\":\"completed\"}");
+@@ -2540,7 +2557,7 @@
+     fs.read(staged.map(), size);
+     fs.close();
+     auto snapshot = EmucapSnapshot::decode(staged.map(), staged.map_size(),
+-        EmucapSnapshot::identity(MDFNGameInfo->shortname, MDFNGameInfo->MD5));
++        EmucapSnapshot::identity(MDFNGameInfo->shortname, MDFNGameInfo->MD5), psx256_active());
+     staged.truncate(snapshot.native_size);
+     const auto live_input = emucap_capture_live_input();
+     const auto load_guest = [&]() {
+@@ -3669,6 +3686,48 @@
               (unsigned)g_input_override.mask(), MAX_SYNC_ADVANCE);
      std::string resp(buf);
      append_owned_control_capabilities(resp);
@@ -579,6 +790,9 @@ diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
 +      const char* launch_id = getenv("EMUCAP_LAUNCH_ID");
 +      const unsigned percent = MDFN_IEN_PSX::PSX_EmucapIssuePercent();
 +      const unsigned io = MDFN_IEN_PSX::PSX_EmucapIO();
++      const unsigned gpu = MDFN_IEN_PSX::PSX_EmucapGpu();
++      const std::string gpu_token = gpu ? ":gpu=" + std::to_string(gpu) : "";
++      const std::string gpu_json = gpu ? ",\"gpu_percent\":" + std::to_string(gpu) : "";
 +      std::string io_token, io_json;
 +      if (io) {
 +        const char* names[] = {"cd_read", "cd_seek", "card_read", "card_write"};
@@ -601,16 +815,16 @@ diff --git a/adapters/mednafen/emucap.cpp b/adapters/mednafen/emucap.cpp
 +          !strcmp(revision, EMUCAP_MEDNAFEN_UPSTREAM_REVISION) &&
 +          g_frozen && launch_id && *launch_id && has_debugger &&
 +          MDFN_IEN_PSX::PSX_EmucapProfileMapped() && ram && ram->size == bytes &&
-+          (bytes == 0x200000 || bytes == 0x800000) &&
-+          percent >= 100 && percent <= 200 &&
-+          std::to_string(percent) + ":" + std::to_string(mib) + io_token == psx_profile;
++          (bytes == 0x200000 || bytes == 0x800000 || bytes == 0x10000000) &&
++          percent >= 100 && percent <= 8000 &&
++          std::to_string(percent) + ":" + std::to_string(mib) + io_token + gpu_token == psx_profile;
 +      resp.pop_back();
 +      resp += ",\"adapter\":\"mednafen\",\"hardware_profile_launch_id\":\"" +
 +          json_escape(launch_id ? launch_id : "") +
 +          "\",\"hardware_profile\":{\"cpu_percent\":" + std::to_string(percent) +
 +          ",\"ram_mib\":{\"ram\":" + std::to_string(mib) +
-+          "}" + io_json + ",\"source\":\"mednafen.psx.R3000A.issue+MainRAM" +
-+          (io ? "+IO" : "") + "\",\"verified\":" +
++          "}" + io_json + gpu_json + ",\"source\":\"mednafen.psx.R3000A.issue+MainRAM" +
++          (io ? "+IO" : "") + (gpu ? "+GPU" : "") + "\",\"verified\":" +
 +          (checked ? "true" : "false") + "}}";
 +    }
      unsigned short native_mask = 0;
@@ -633,7 +847,7 @@ diff --git a/adapters/mednafen/emucap_psx.h b/adapters/mednafen/emucap_psx.h
    windows.push_back({"cpu", EMUCAP_PSX_SCRATCHPAD_ADDRESS, EMUCAP_PSX_SCRATCHPAD_BYTES});
    windows.push_back({"cpu", EMUCAP_PSX_BIOS_ADDRESS, EMUCAP_PSX_BIOS_BYTES});
 -  windows.push_back({"ram", 0, EMUCAP_PSX_RAM_BYTES});
-+  if (ram_bytes == EMUCAP_PSX_RAM_BYTES || ram_bytes == 0x800000)
++  if (ram_bytes == EMUCAP_PSX_RAM_BYTES || ram_bytes == 0x800000 || ram_bytes == 0x10000000)
 +    windows.push_back({"ram", 0, ram_bytes});
    windows.push_back({"spu", 0, EMUCAP_PSX_SPU_RAM_BYTES});
    windows.push_back({"gpu", 0, EMUCAP_PSX_VRAM_BYTES});
@@ -650,6 +864,46 @@ diff --git a/adapters/mednafen/emucap_psx.h b/adapters/mednafen/emucap_psx.h
      if (window.memory_type == memory_type && address >= window.address
          && address - window.address < window.length
          && length <= window.length - (address - window.address)) return true;
+diff --git a/adapters/mednafen/emucap_state_file.h b/adapters/mednafen/emucap_state_file.h
+--- a/adapters/mednafen/emucap_state_file.h
++++ b/adapters/mednafen/emucap_state_file.h
+@@ -11,8 +11,9 @@
+ class EmucapStateFile {
+  public:
+   static constexpr std::uint64_t max_bytes = 128ULL * 1024 * 1024;
+-  static void validate(const std::uint8_t* bytes, std::size_t size) {
+-    if (size < 32 || size > max_bytes
++  static void validate(const std::uint8_t* bytes, std::size_t size, bool psx256 = false) {
++    const std::uint64_t limit = psx256 ? 320ULL * 1024 * 1024 : max_bytes;
++    if (size < 32 || size > limit
+         || (std::memcmp(bytes, "MDFNSVST", 8) && std::memcmp(bytes, "MEDNAFENSVESTATE", 16)))
+       fail("invalid native state header or size");
+     const auto version = word(bytes + 16);
+diff --git a/adapters/mednafen/emucap_snapshot.h b/adapters/mednafen/emucap_snapshot.h
+--- a/adapters/mednafen/emucap_snapshot.h
++++ b/adapters/mednafen/emucap_snapshot.h
+@@ -30,6 +30,6 @@
+   static std::vector<std::uint8_t> encode(const std::uint8_t* native, std::size_t size,
+-                                         const Identity& identity, const Blocks& blocks) {
+-    EmucapStateFile::validate(native, size);
++                                         const Identity& identity, const Blocks& blocks, bool psx256 = false) {
++    EmucapStateFile::validate(native, size, psx256);
+     std::size_t total = size + header_size + 32;
+     for (unsigned i = 0; i < blocks.size(); ++i) {
+       check_size(i, blocks[i].size());
+@@ -53,10 +53,10 @@
+   static EmucapSnapshot decode(const std::uint8_t* bytes, std::size_t size,
+-                                const Identity& identity) {
++                                const Identity& identity, bool psx256 = false) {
+     if (size < 32 || size > max_bytes) fail();
+     EmucapSnapshot result;
+     result.native_size = word(bytes + 20, 4) & 0x7fffffff;
+     if (result.native_size > size) fail();
+-    EmucapStateFile::validate(bytes, result.native_size);
++    EmucapStateFile::validate(bytes, result.native_size, psx256);
+     if (size == result.native_size) return result; // Explicit legacy native-only path.
+     const auto* header = bytes + result.native_size;
+     if (size - result.native_size < header_size + 32
 diff --git a/adapters/mednafen/upstream.lock b/adapters/mednafen/upstream.lock
 --- a/adapters/mednafen/upstream.lock
 +++ b/adapters/mednafen/upstream.lock
@@ -658,4 +912,4 @@ diff --git a/adapters/mednafen/upstream.lock b/adapters/mednafen/upstream.lock
  MEDNAFEN_URL=https://mednafen.github.io/releases/files/mednafen-1.32.1.tar.xz
  MEDNAFEN_SHA256=de7eb94ab66212ae7758376524368a8ab208234b33796625ca630547dbc83832
 -MEDNAFEN_PATCHSET_SHA256=daee4c1dd441cc66dbf9e3c5cc2e339c98dfa263e270b7e5d473fb068d46e40e
-+MEDNAFEN_PATCHSET_SHA256=87cebce5021f153f2e2e215a1eef2be55a2222336e0d7e7254f068910beabe37
++MEDNAFEN_PATCHSET_SHA256=e15e49634da5f7934b93444f3b3e6b097250a3818ce13631548130912ba56cba

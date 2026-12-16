@@ -7,13 +7,21 @@ import re
 
 # CPU ceiling and step, then stock and maximum MiB per guest bank.
 LIMITS = {
-    "ps1": (200, 1, {"ram": (2, 8)}),
+    "ps1": (8000, 1, {"ram": (2, 256)}),
     "gc": (500, 1, {"mem1": (24, 64)}),
     "wii": (500, 1, {"mem1": (24, 64), "mem2": (64, 128)}),
     "3ds": (400, 25, {"fcram": (256, 256)}),  # New 3DS
 }
 PS1_IO = ("cd_read", "cd_seek", "card_read", "card_write")
 PS1_SOURCE = "mednafen.psx.R3000A.issue+MainRAM"
+
+
+def ps1_source(cfg):
+    return PS1_SOURCE + ("+IO" if "io" in cfg else "") + ("+GPU" if "gpu_percent" in cfg else "")
+
+
+def gpu_argument(parser):
+    parser.add_argument("--gpu", type=int, help="PS1 GPU percentage (100..8000)")
 
 
 def io_arguments(parser):
@@ -43,8 +51,8 @@ def settings(platform, value):
     ceiling, step, banks = limits(platform)
     require(type(value) is dict, "profile object")
     fields = {"cpu_percent", "ram_mib"}
-    if platform == "ps1" and "io" in value:
-        fields.add("io")
+    if platform == "ps1":
+        fields.update({"io", "gpu_percent"}.intersection(value))
     require(set(value) == fields, "profile fields")
     cpu, ram = value["cpu_percent"], value["ram_mib"]
     require(type(cpu) is int and 100 <= cpu <= ceiling and cpu % step == 0, "CPU range or step")
@@ -52,8 +60,12 @@ def settings(platform, value):
     for bank, (low, high) in banks.items():
         require(type(ram[bank]) is int and low <= ram[bank] <= high, "RAM range: " + bank)
     if platform == "ps1":
-        require(ram["ram"] in (2, 8), "PS1 supports only 2 or 8 MiB")
+        require(ram["ram"] in (2, 8, 256), "PS1 supports only 2, 8 or 256 MiB")
     cfg = dict(cpu_percent=cpu, ram_mib=dict(ram))
+    if "gpu_percent" in value:
+        gpu = value["gpu_percent"]
+        require(type(gpu) is int and 100 <= gpu <= 8000, "PS1 GPU range")
+        cfg["gpu_percent"] = gpu
     if "io" in value:
         io = value["io"]
         require(type(io) is dict and set(io) == set(PS1_IO), "PS1 I/O fields")
@@ -66,12 +78,15 @@ def settings(platform, value):
 def label(platform, value):
     cfg = settings(platform, value)
     index = int(cfg["cpu_percent"] > 100) + 2 * (cfg["ram_mib"] != stock(platform)["ram_mib"])
+    name = ("stock", "cpu", "ram", "combined")[index]
     if "io" in cfg:
-        return ("io", "cpu_io", "ram_io", "combined_io")[index]
-    return ("stock", "cpu", "ram", "combined")[index]
+        name = "io" if name == "stock" else name + "_io"
+    if "gpu_percent" in cfg:
+        name = "gpu" if name == "stock" else name + "_gpu"
+    return name
 
 
-def plan(platform, cpu_percent, ram_mib=None, io=None):
+def plan(platform, cpu_percent, ram_mib=None, io=None, gpu_percent=None):
     base = stock(platform)
     require(ram_mib is None or type(ram_mib) is dict, "RAM overrides")
     require(io is None or (platform == "ps1" and type(io) is dict and bool(io)
@@ -85,6 +100,10 @@ def plan(platform, cpu_percent, ram_mib=None, io=None):
         factors = {key: io.get(key, 1) for key in PS1_IO}
         for cfg in list(result.values()):
             variant = settings(platform, dict(cfg, io=factors))
+            result[label(platform, variant)] = variant
+    if gpu_percent is not None:
+        for cfg in list(result.values()):
+            variant = settings(platform, dict(cfg, gpu_percent=gpu_percent))
             result[label(platform, variant)] = variant
     return result
 
@@ -111,8 +130,9 @@ def validate_report(report):
     source = effective.get("source")
     require(type(source) is str and source.strip() and source.isprintable(), "readback source")
     require(("io" in effective) == ("io" in requested), "unexpected or missing I/O readback")
+    require(("gpu_percent" in effective) == ("gpu_percent" in requested), "unexpected or missing GPU readback")
     if platform == "ps1":
-        require(source == PS1_SOURCE + ("+IO" if "io" in requested else ""), "PS1 readback source")
+        require(source == ps1_source(requested), "PS1 readback source")
     actual = settings(platform, {k: effective.get(k) for k in requested})
     require(actual == requested, "guest did not apply requested hardware")
     require(report.get("profile_sha256") == fingerprint(report), "profile digest")
@@ -150,6 +170,7 @@ if __name__ == "__main__":
     create = sub.add_parser("plan")
     create.add_argument("platform", choices=LIMITS)
     create.add_argument("--cpu", type=int, default=100)
+    gpu_argument(create)
     io_arguments(create)
     for key in ("mem1", "mem2", "fcram", "ram"):
         create.add_argument("--" + key, type=int)
@@ -159,7 +180,7 @@ if __name__ == "__main__":
         if args.command == "plan":
             overrides = {k: v for k, v in vars(args).items()
                          if k in ("mem1", "mem2", "fcram", "ram") and v is not None}
-            output = plan(args.platform, args.cpu, overrides, io=io_overrides(args))
+            output = plan(args.platform, args.cpu, overrides, io=io_overrides(args), gpu_percent=args.gpu)
         else:
             output = validate_report(json.loads(args.report.read_bytes(), object_pairs_hook=unique))
         print(json.dumps(output, indent=2))

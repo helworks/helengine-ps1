@@ -12,8 +12,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "proof-shared-inputs"),
                str(HERE.parent / "gamecube-pause")]
 from azahar import azahar_profile
-from hardware import (PS1_SOURCE, binding, check_binding, io_arguments, io_overrides,
-                      make_report, plan, require, settings)
+from hardware import (binding, check_binding, gpu_argument, io_arguments, io_overrides,
+                      make_report, plan, ps1_source, require, settings)
 from mcpclient import Mcp
 from proof_checks import decode_batch
 
@@ -135,9 +135,13 @@ def check_expansion(client, report, status):
         main = [w for w in windows if w["memory_type"] == "ram"]
         require(len(main) == 1 and main[0]["address"] == 0 and main[0]["length"] == size,
                 "PS1 RAM window")
-        if size == 8 << 20:
-            ranges = [dict(memory_type="ram", address=i, length=1)
-                      for i in (0x1fffff, 0x200000, 0x3fffff, 0x400000, 0x5fffff, 0x600000, 0x7fffff)]
+        if size > 2 << 20:
+            # Probe both sides of each former mirror, the 24-bit DMA boundary,
+            # higher CPU address bits and the last byte of the declared window.
+            edges = (2, 4, 6, 8, 16, 32, 64, 128)
+            offsets = [offset for mib in edges if (mib << 20) < size
+                       for offset in ((mib << 20) - 1, mib << 20)]
+            ranges = [dict(memory_type="ram", address=i, length=1) for i in offsets + [size - 1]]
     if ranges:
         data = request(client, "read_memory_batch", {"ranges":ranges})
         boundary = data.get("boundary") or {}
@@ -185,7 +189,7 @@ def attest(status, launch, platform, media, sha, cfg, home, guest_binary):
         effective = status.get("hardware_profile")
         source = "dolphin.CoreTiming+MemoryManager"
         if platform == "ps1":
-            source = PS1_SOURCE + ("+IO" if "io" in cfg else "")
+            source = ps1_source(cfg)
             copy = Path(runtime["content"])
             require(copy == home / "sessions" / str(runtime["port"]) / "generations" / launch /
                     "content" / media.name and copy.resolve() == copy and
@@ -286,13 +290,14 @@ def main():
     parser.add_argument("media", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cpu", type=int, default=100)
+    gpu_argument(parser)
     io_arguments(parser)
     for bank in ("mem1", "mem2", "fcram", "ram"):
         parser.add_argument("--" + bank, type=int)
     args = parser.parse_args()
     ram = {k: v for k, v in vars(args).items()
            if k in ("mem1", "mem2", "fcram", "ram") and v is not None}
-    matrix = plan(args.platform, args.cpu, ram, io=io_overrides(args))
+    matrix = plan(args.platform, args.cpu, ram, io=io_overrides(args), gpu_percent=args.gpu)
     args.output.mkdir(mode=0o700, exist_ok=False)
     for name, cfg in matrix.items():
         with session(args.binary, args.media, args.output / name, args.platform, cfg):

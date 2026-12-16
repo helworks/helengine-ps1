@@ -100,6 +100,56 @@ class Hardware(unittest.TestCase):
         with self.assertRaises(ValueError):
             settings("ps1",dict(stock("ps1"),io={"cd_read":2}))
 
+    def test_gpu_matrix(self):
+        legacy = plan("ps1", 8000, {"ram":256}, io={"card_read":16})
+        for gpu in (100, 101, 7999, 8000):
+            full = plan("ps1", 8000, {"ram":256}, io={"card_read":16}, gpu_percent=gpu)
+            names = ["gpu","cpu_gpu","ram_gpu","combined_gpu","io_gpu","cpu_io_gpu",
+                     "ram_io_gpu","combined_io_gpu"]
+            self.assertEqual(list(full), [*legacy, *names])
+            for (name, cfg), variant in zip(legacy.items(), names):
+                self.assertEqual(full[name], cfg)
+                self.assertEqual(full[variant], dict(cfg, gpu_percent=gpu))
+                self.assertEqual(label("ps1", full[variant]), variant)
+            full["combined_io_gpu"]["io"]["card_read"] = 1
+            self.assertEqual(full["combined_io"]["io"]["card_read"], 16)
+        self.assertEqual(list(plan("ps1",100,gpu_percent=100)), ["stock","gpu"])
+        for platform in ("gc","wii","3ds"):
+            with self.assertRaises(ValueError):
+                plan(platform,100,gpu_percent=100)
+        for gpu in (99,8001,-100,True,False,100.0,"100",{}):
+            with self.subTest(gpu=gpu), self.assertRaises(ValueError):
+                plan("ps1",100,gpu_percent=gpu)
+        with self.assertRaises(ValueError):
+            settings("ps1",dict(stock("ps1"),gpu_percent=None))
+
+    def test_gpu_receipt(self):
+        source = "mednafen.psx.R3000A.issue+MainRAM"
+        def report(cfg, suffix):
+            effective = dict(deepcopy(cfg), verified=True, source=source + suffix)
+            return make_report("ps1","mednafen","test","launch-1","a"*64,cfg,effective)
+        cases = plan("ps1",100,io={"cd_read":1},gpu_percent=100)
+        legacy = report(cases["stock"], "")
+        gpu = report(cases["gpu"], "+GPU")
+        both = report(cases["io_gpu"], "+IO+GPU")
+        with self.assertRaises(ValueError):
+            check_binding(gpu, binding(legacy))
+        with self.assertRaises(ValueError):
+            check_binding(both, binding(gpu))
+        for suffix in ("+GPU+IO", "+GPU", "+IO", ""):
+            with self.assertRaises(ValueError):
+                report(cases["io_gpu"], suffix)
+        for wrong in (101,100.0,True,None):
+            changed = deepcopy(gpu)
+            changed["effective"]["gpu_percent"] = wrong
+            with self.assertRaises(ValueError):
+                validate_report(changed)
+        del gpu["effective"]["gpu_percent"]
+        legacy["effective"]["gpu_percent"] = 100
+        for changed in (gpu, legacy):
+            with self.assertRaises(ValueError):
+                validate_report(changed)
+
     def test_io_receipt(self):
         pins=set()
         for key in ("cd_read","cd_seek","card_read","card_write"):
