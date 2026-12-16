@@ -205,7 +205,7 @@ void Ps1RenderManager2D::Reject(const char* marker) {
 
 bool Ps1RenderManager2D::DrawQueue(::ICamera* camera, bool finalCamera) {
 #if defined(PS1_CPU_PROFILE)
-    ScopedNativeStage totalSample(CpuProfile, 111);
+    ScopedNativeStage totalSample(CpuProfile, Ps1CpuProfileSink::UiDrawQueue);
 #endif
     VisitedSprites = 0;
     VisitedShapes = 0;
@@ -427,7 +427,7 @@ void Ps1RenderManager2D::IncludeBounds(const PendingUiDrawable& drawable) {
 
 bool Ps1RenderManager2D::AppendCachedText(CachedText& cached) {
 #if defined(PS1_CPU_PROFILE)
-    ScopedNativeStage cacheSample(CpuProfile, 115);
+    ScopedNativeStage cacheSample(CpuProfile, Ps1CpuProfileSink::UiCache);
 #endif
     if (PendingCount + cached.Count > PendingUiCapacity) {
         Reject("PS1_UI_QUEUE_CAPACITY");
@@ -986,7 +986,7 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
     bool transformValid = false;
     {
 #if defined(PS1_CPU_PROFILE)
-        ScopedNativeStage transformSample(CpuProfile, 113);
+        ScopedNativeStage transformSample(CpuProfile, Ps1CpuProfileSink::UiTransform);
 #endif
         transformValid = TryScreenTransform(text->get_Parent(), position, parentScale, rotation);
     }
@@ -1005,7 +1005,7 @@ void Ps1RenderManager2D::DrawText(::ITextDrawable2D* text) {
     bool clipCacheable = true;
     {
 #if defined(PS1_CPU_PROFILE)
-        ScopedNativeStage clipSample(CpuProfile, 114);
+        ScopedNativeStage clipSample(CpuProfile, Ps1CpuProfileSink::UiClip);
 #endif
     for (::Entity* current = text->get_Parent(); current != nullptr; current = current->get_Parent()) {
         auto* components = current->get_Components();

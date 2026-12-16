@@ -125,6 +125,17 @@ public:
 
     /** Retain the unscaled basis for lighting, before quantizing the pose to signed 4.12. */
     static void CombineRotation(const float (&view)[3][3], Ps1Quaternion orientation, float (&combined)[3][3]) {
+        // Yaw leaves the middle column unchanged, including for non-unit input.
+        if (orientation.X == 0 && orientation.Z == 0) {
+            const float c = 1.0f - 2.0f * (orientation.Y * orientation.Y);
+            const float s = 2.0f * (orientation.W * orientation.Y);
+            for (int row = 0; row < 3; ++row) {
+                combined[row][0] = view[row][0] * c - view[row][2] * s;
+                combined[row][1] = view[row][1];
+                combined[row][2] = view[row][0] * s + view[row][2] * c;
+            }
+            return;
+        }
         float rotation[3][3];
         RotationMatrix(orientation, rotation);
         for (int row = 0; row < 3; ++row) {
@@ -173,7 +184,7 @@ public:
             for (int column = 0; column < 3; ++column) {
                 float scaled = basis[row][column] * scale[column];
                 if (deferred) scaled /= maxScale;
-                if (!TryRoundInt16(scaled * FixedOne, pose.Rotation[row][column])) return false;
+                if (!TryRoundInt16<12>(scaled, pose.Rotation[row][column])) return false;
             }
         }
 
@@ -184,7 +195,7 @@ public:
             if (!__builtin_isfinite(translationUnits[index]) || translationUnits[index] > 8388607.0f || translationUnits[index] < -8388608.0f) {
                 return false;
             }
-            pose.Translation[index] = static_cast<std::int32_t>(Round(translationUnits[index]));
+            pose.Translation[index] = RoundBounded(translationUnits[index]);
         }
 
         pose.ProjectionDistance = view.ProjectionDistance;
@@ -234,13 +245,35 @@ public:
         return value >= 0.0f ? static_cast<float>(floor(static_cast<double>(value) + 0.5)) : static_cast<float>(ceil(static_cast<double>(value) - 0.5));
     }
 
-    /// <summary>Quantizes an already scaled GTE component without invoking double floor/ceil on the PS1.</summary>
+    /** Binary32, half away from zero. Callers bound the magnitude to at most 2^23. */
+    static std::int32_t RoundBounded(float value) {
+        static_assert(sizeof(float) == 4 && __FLT_MANT_DIG__ == 24 && __FLT_MAX_EXP__ == 128);
+        std::uint32_t bits;
+        __builtin_memcpy(&bits, &value, sizeof(bits));
+        const unsigned exponent = (bits >> 23) & 255;
+        if (exponent < 126) return 0;
+        if (exponent >= 150) return static_cast<std::int32_t>(value);
+        const unsigned shift = 150 - exponent;
+        const unsigned significand = (bits & 0x7fffffu) | 0x800000u;
+        const auto rounded = static_cast<std::int32_t>((significand + (1u << (shift - 1))) >> shift);
+        return bits >> 31 ? -rounded : rounded;
+    }
+
+    // Encode the power-of-two scale in the exponent instead of a software
+    // floating-point multiply. Subnormals round to zero for both scales.
+    template<unsigned FractionBits = 0>
     static bool TryRoundInt16(float value, std::int16_t& result) {
-        // Check both half-unit boundaries before casting. This also rejects infinities and NaN.
-        if (!(value > -32768.5f && value < 32767.5f)) return false;
-        // Adding 0.5f to the float immediately below 0.5f rounds to 1.0f. Handle that interval first.
-        if (value > -0.5f && value < 0.5f) result = 0;
-        else result = static_cast<std::int16_t>(value < 0 ? value - 0.5f : value + 0.5f);
+        static_assert(FractionBits == 0 || FractionBits == 12);
+        std::uint32_t bits;
+        __builtin_memcpy(&bits, &value, sizeof(bits));
+        // Includes the asymmetric lower endpoint -32768. Reject infinities and NaNs.
+        constexpr unsigned scale = FractionBits << 23;
+        if ((bits & 0x7fffffffu) >= 0x47800000u - scale) return false;
+        bits += scale;
+        __builtin_memcpy(&value, &bits, sizeof(value));
+        const auto rounded = RoundBounded(value);
+        if (rounded < -32768 || rounded > 32767) return false;
+        result = static_cast<std::int16_t>(rounded);
         return true;
     }
 
@@ -248,11 +281,7 @@ public:
     static bool TryConvertVertex(Ps1Vector3 vertex, std::int16_t (&result)[3]) {
         const float components[3] = {vertex.X, vertex.Y, vertex.Z};
         for (int index = 0; index < 3; ++index) {
-            const float scaled = Round(components[index] * UnitsPerEngineUnit);
-            if (!__builtin_isfinite(scaled) || scaled > 32767.0f || scaled < -32768.0f) {
-                return false;
-            }
-            result[index] = static_cast<std::int16_t>(scaled);
+            if (!TryRoundInt16(components[index] * UnitsPerEngineUnit, result[index])) return false;
         }
         return true;
     }

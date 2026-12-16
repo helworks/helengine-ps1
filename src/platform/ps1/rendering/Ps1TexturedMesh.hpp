@@ -25,15 +25,36 @@ inline bool IsPs1MeshTextureValid(const Ps1MeshTexture& texture) {
            (texture.PixelsPerWord == 1 || (texture.ClutX % 16u == 0 && texture.ClutX + paletteEntries <= 1024u && texture.ClutY < 512));
 }
 
+/** Binary32 magnitude order is monotonic on [0,1]. Accept either signed zero. */
+inline std::uint32_t Ps1UvBits(float value) {
+    std::uint32_t bits;
+    __builtin_memcpy(&bits, &value, sizeof(bits));
+    return bits == 0x80000000u ? 0 : bits;
+}
+
+inline bool IsPs1MeshUvValid(const Ps1MeshUv& uv) {
+    return Ps1UvBits(uv.U) <= 0x3f800000u && Ps1UvBits(uv.V) <= 0x3f800000u;
+}
+
+/** Mesh corners already address the first or last texel. Interior values keep the authored rounding. */
+inline unsigned Ps1Texel(float value, unsigned size) {
+    const auto bits = Ps1UvBits(value);
+    if (!bits) return 0;
+    if (bits == 0x3f800000u) return size - 1;
+    return static_cast<unsigned>(value * (size - 1) + 0.5f);
+}
+
+inline void BuildValidatedPs1MeshUv(const Ps1MeshUv& uv, const Ps1MeshTexture& texture,
+                                    std::uint8_t& u, std::uint8_t& v) {
+    u = static_cast<std::uint8_t>((texture.VramX % 64u) * texture.PixelsPerWord + Ps1Texel(uv.U, texture.Width));
+    v = static_cast<std::uint8_t>(texture.VramY % 256u + Ps1Texel(uv.V, texture.Height));
+}
+
 /** Maps image endpoints to valid texel centers, never wrapping UV 1 onto an adjacent allocation. */
 inline bool TryBuildPs1MeshUv(const Ps1MeshUv& uv, const Ps1MeshTexture& texture,
                              std::uint8_t& u, std::uint8_t& v) {
-    if (!IsPs1MeshTextureValid(texture) || !__builtin_isfinite(uv.U) || !__builtin_isfinite(uv.V) ||
-        uv.U < 0.0f || uv.U > 1.0f || uv.V < 0.0f || uv.V > 1.0f) return false;
-    u = static_cast<std::uint8_t>((texture.VramX % 64u) * texture.PixelsPerWord +
-                                  static_cast<unsigned>(uv.U * (texture.Width - 1u) + 0.5f));
-    v = static_cast<std::uint8_t>(texture.VramY % 256u +
-                                  static_cast<unsigned>(uv.V * (texture.Height - 1u) + 0.5f));
+    if (!IsPs1MeshTextureValid(texture) || !IsPs1MeshUvValid(uv)) return false;
+    BuildValidatedPs1MeshUv(uv, texture, u, v);
     return true;
 }
 

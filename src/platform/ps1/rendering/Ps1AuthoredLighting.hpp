@@ -127,13 +127,20 @@ public:
                 for (int i = 0; i < 3; ++i) objectLightMatrix[light][i] = 0;
                 continue;
             }
+            const float x = row[0], y = row[1], z = row[2];
             for (int column = 0; column < 3; ++column) {
-                float sum = 0.0f;
-                for (int inner = 0; inner < 3; ++inner) {
-                    sum += static_cast<float>(lighting.LightMatrix[light][inner]) * combined[inner][column];
-                }
+                const float sum = x * combined[0][column] + y * combined[1][column] + z * combined[2][column];
                 if (!TryStoreFixed(sum, objectLightMatrix[light][column])) { return false; }
             }
+        }
+        return true;
+    }
+
+    /** Inclusive signed Q12 component check shared by the direct and inverse-scale paths. */
+    static bool IsValidNormal(const std::int16_t* normal) {
+        if (!normal || !(normal[0] | normal[1] | normal[2])) return false;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (static_cast<unsigned>(normal[axis] + 4096) > 8192u) return false;
         }
         return true;
     }
@@ -148,11 +155,7 @@ public:
     /// <param name="result">Receives a normalized inverse-scaled local normal.</param>
     /// <returns>False for a null/zero normal or singular/non-finite scale.</returns>
     static bool TryScaleNormal(const std::int16_t* normal, Ps1Vector3 scale, std::int16_t (&result)[3]) {
-        if (normal == nullptr || !IsUsableNormalScale(scale) ||
-            (normal[0] == 0 && normal[1] == 0 && normal[2] == 0)) return false;
-        for (unsigned axis = 0; axis < 3; ++axis) {
-            if (normal[axis] < -4096 || normal[axis] > 4096) return false;
-        }
+        if (!IsValidNormal(normal) || !IsUsableNormalScale(scale)) return false;
         // Preserve the established hardware path exactly for positive uniform scale.
         if (scale.X > 0 && scale.X == scale.Y && scale.Y == scale.Z) {
             for (unsigned axis = 0; axis < 3; ++axis) result[axis] = normal[axis];
@@ -242,10 +245,7 @@ private:
 
     /// <summary>Rounds and range-checks one 4.12 entry.</summary>
     static bool TryStoreFixed(float value, std::int16_t& target) {
-        const float rounded = Ps1AuthoredProjection::Round(value);
-        if (rounded > 32767.0f || rounded < -32768.0f) { return false; }
-        target = static_cast<std::int16_t>(rounded);
-        return true;
+        return Ps1AuthoredProjection::TryRoundInt16(value, target);
     }
 
     /// <summary>Square root through the SDK math provider.</summary>

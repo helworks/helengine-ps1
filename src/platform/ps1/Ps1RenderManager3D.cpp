@@ -322,6 +322,9 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
         return;
     }
     ++VisitedDrawables;
+#if defined(PS1_CPU_PROFILE)
+    const auto prepareStart = CpuProfile ? CpuProfile->ReadMicroseconds() : 0;
+#endif
     Ps1RuntimeModel* model = dynamic_cast<Ps1RuntimeModel*>(drawable->get_Model());
     if (model == nullptr || drawable->get_Parent() == nullptr) {
         he_cpp_custom::Fail("Authored drawable has no PS1 runtime model or parent entity");
@@ -384,12 +387,24 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
         sampling = Ps1MeshTexture{texture->get_Width(), texture->get_Height(), texture->VramX, texture->VramY,
                                   texture->ClutX, texture->ClutY, texture->PixelsPerWord()};
     }
+#if defined(PS1_CPU_PROFILE)
+    const auto queueStart = CpuProfile ? CpuProfile->ReadMicroseconds() : 0;
+#endif
     if (!Renderer.QueueAuthoredMesh(pose, model->GteVertices(), model->VertexCount(), model->Indices(), model->IndexCount(), color,
                                     material->DoubleSided(), normals, lighting, model->TextureCoordinates(), texture == nullptr ? nullptr : &sampling,
                                     objectTransform.Scale)) {
         Reject("PS1_RENDER_MESH_REJECTED");
         FrameOpen = false;
     }
+#if defined(PS1_CPU_PROFILE)
+    if (CpuProfile) {
+        const auto queueEnd = CpuProfile->ReadMicroseconds();
+        if (queueEnd >= queueStart && queueStart >= prepareStart) {
+            CpuProfile->RecordNativeStage(Ps1CpuProfileSink::MeshPrepare, queueStart - prepareStart);
+            CpuProfile->RecordNativeStage(Ps1CpuProfileSink::MeshQueue, queueEnd - queueStart);
+        } else CpuProfile->ClockFault();
+    }
+#endif
 }
 
 void Ps1RenderManager3D::ReleaseMaterial(::RuntimeMaterial* material) {

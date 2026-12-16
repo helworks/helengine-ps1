@@ -32,6 +32,10 @@ struct Ps1RenderStats {
     std::uint16_t phaseY = 0;
     std::uint32_t sceneSequence = 0;
     std::uint32_t lastSubmissionSequence = 0;
+#if defined(PS1_CPU_PROFILE)
+    // Counts are input triangles, before culling, fan expansion or packet allocation.
+    std::uint32_t meshInputs = 0, sideRejected = 0, sideClipped = 0, generalClipped = 0;
+#endif
     std::uint16_t submittedTriangles = 0;
     std::uint16_t backfaceRejected = 0;
     std::uint16_t degenerate = 0;
@@ -124,6 +128,7 @@ class Ps1RasterRenderer final {
     Ps1HvidBackend* m_videoBackend = nullptr;
 #endif
     Ps1FrameContext* m_authoredContext = nullptr;
+    Ps1DepthBucket::CameraRange m_depthRange{};
     float m_nearDepth = 0.0f;
     float m_farDepth = 0.0f;
     bool ConfigureGte(std::uint16_t phaseX, std::uint16_t phaseY, std::int32_t trz);

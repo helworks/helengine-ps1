@@ -5,6 +5,13 @@
 #include <cstdio>
 using namespace helengine::ps1;
 int main() {
+    // Check odd and even channel combinations including carry boundaries and a nonzero command byte.
+    for (unsigned i = 0; i < 0x1000000u; ++i) {
+        const psyqo::Color c{.packed = 0xff000000u | i};
+        const auto result = Ps1TextureModulationColor(c);
+        assert(result.r == Ps1TextureModulation(c.r) && result.g == Ps1TextureModulation(c.g) &&
+               result.b == Ps1TextureModulation(c.b) && (result.packed >> 24) == 0);
+    }
     const psyqo::Vertex points[3] = {{{.x = 1, .y = 2}}, {{.x = 3, .y = 4}}, {{.x = 5, .y = 6}}};
     const Ps1MeshUv uv[3] = {{0, 0}, {1, 0}, {0, 1}};
     const psyqo::Color colors[3] = {{{.r = 255, .g = 255, .b = 255}}, {{.r = 128, .g = 64, .b = 0}}, {{.r = 0, .g = 255, .b = 1}}};

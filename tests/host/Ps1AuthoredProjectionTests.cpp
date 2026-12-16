@@ -87,6 +87,42 @@ int CheckPose(const Ps1AuthoredTransform& camera, const Ps1AuthoredTransform& ob
 }  // namespace
 
 int main() {
+    // Compare the yaw shortcut with a full product for a tilted camera.
+    float view[3][3];
+    Ps1AuthoredProjection::ViewRows({0.1f, -0.3f, 0.4f, std::sqrt(0.74f)}, view);
+    for (int i = -256; i <= 256; ++i) {
+        const auto yaw = YawQuaternion(i * 0.0125f);
+        float basis[3][3], rotation[3][3];
+        Ps1AuthoredProjection::CombineRotation(view, yaw, basis);
+        Ps1AuthoredProjection::RotationMatrixOf(yaw, rotation);
+        for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
+            float expected = 0;
+            for (int k = 0; k < 3; ++k) expected += view[row][k] * rotation[k][col];
+            if (basis[row][col] != expected) return 82;
+        }
+    }
+    const float translations[] = {-8388608.f, -8388607.5f, -65535.5f, -0.5f, 0.f, 0.5f, 65535.5f, 8388606.5f, 8388607.f};
+    for (float t : translations) {
+        if (Ps1AuthoredProjection::RoundBounded(t) != Ps1AuthoredProjection::Round(t)) return 83;
+    }
+    // Every representable short boundary plus the floats immediately above and below it.
+    for (int i = -32769; i <= 32768; ++i) {
+        const float half = static_cast<float>(i) + 0.5f;
+        const float values[] = {std::nextafter(half, -40000.0f), half, std::nextafter(half, 40000.0f)};
+        for (const float value : values) {
+            const float expected = Ps1AuthoredProjection::Round(value);
+            std::int16_t actual = 0;
+            const bool ok = Ps1AuthoredProjection::TryRoundInt16(value, actual);
+            if (ok != (expected >= -32768 && expected <= 32767) || (ok && actual != expected)) return 80;
+            // Folding the 4.12 binary scale into the exponent must preserve ties and range failures.
+            std::int16_t fixed = 0;
+            if (Ps1AuthoredProjection::TryRoundInt16<12>(value / 4096.f, fixed) != ok ||
+                (ok && actual != fixed)) return 84;
+        }
+    }
+    std::int16_t invalid = 0;
+    if (Ps1AuthoredProjection::TryRoundInt16(NAN, invalid) ||
+        Ps1AuthoredProjection::TryRoundInt16(INFINITY, invalid)) return 81;
     const Ps1Quaternion identity{0.0f, 0.0f, 0.0f, 1.0f};
     const Ps1Vector3 one{1.0f, 1.0f, 1.0f};
     const Ps1AuthoredTransform authoredCamera = Transform({0.0f, 0.0f, 5.0f}, identity, one);

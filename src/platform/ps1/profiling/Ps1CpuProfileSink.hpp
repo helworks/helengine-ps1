@@ -26,6 +26,12 @@ public:
         UiSpritePacket = 108u,
         UiShapePacket = 109u,
         UiSpriteGeometry = 110u,
+        UiDrawQueue = 111u,
+        MeshPrepare = 112u,
+        UiTransform = 113u,
+        UiClip = 114u,
+        UiCache = 115u,
+        MeshQueue = 116u,
     };
 
     // Detailed benchmark capture keeps this real read as the next immediate Record* end.
@@ -41,6 +47,8 @@ public:
     void BeginFrame(std::uint64_t sequence, std::uint32_t vblank, ::SceneManager* sceneManager);
     void EndFrame(std::uint64_t sequence, std::uint32_t vblank);
     void RecordNativeStage(std::uint32_t stageId, std::uint64_t elapsedMicroseconds);
+    /// Sum input routes for the same frames as the CPU timings, without per-triangle timer reads.
+    void RecordClipRoutes(std::uint32_t inputs, std::uint32_t rejected, std::uint32_t side, std::uint32_t general);
     void RecordHostTimings(std::uint64_t updateMicroseconds, std::uint64_t boundaryMicroseconds,
                            std::uint64_t drawMicroseconds, std::uint64_t betweenMicroseconds);
     bool HasPendingReport() const { return Window.IsReportReady(); }
@@ -73,6 +81,7 @@ private:
     std::uint64_t HostBetweenTotalUs = 0;
     std::uint32_t HostFrameCount = 0;
     std::uint32_t ObservedResetCount = 0;
+    std::uint32_t MeshInputs = 0, SideRejected = 0, SideClipped = 0, GeneralClipped = 0;
     TypeRegistration TypeRegistrations[MaxTypeRegistrations]{};
     std::size_t TypeRegistrationCount = 0;
 };

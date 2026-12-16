@@ -131,6 +131,36 @@ void TestFrameOverlayText() {
     assert(!helengine::ps1::TryFormatFrameOverlayText({1, 500000, 0, 0, 10000}, text));
 }
 
+void CheckHardwareDepth(unsigned a, unsigned b, unsigned c, float nearDepth, float farDepth) {
+    using Depth = helengine::ps1::Ps1DepthBucket;
+    std::uint16_t reference = 0, actual = 0;
+    const bool valid = Depth::TryMap(float(a), float(b), float(c), nearDepth, farDepth, reference);
+    const auto range = Depth::Prepare(nearDepth, farDepth);
+    assert(Depth::TryMapHardware(range, a, b, c, nearDepth, farDepth, actual) == valid);
+    if (valid) assert(reference == actual);
+}
+
+void TestHardwareDepth() {
+    // Sweep each integer of the direct volume, including every exact 1/256 boundary.
+    for (unsigned z = 0; z <= 32761; ++z) {
+        CheckHardwareDepth(z, z, z, 1, 32769);
+        CheckHardwareDepth(z, z + 1, z + 2, 12.8f, 128000.0f);
+        CheckHardwareDepth(z, z, z, 159.875f, 1183.5f);
+    }
+    std::uint32_t state = 7823;
+    for (unsigned i = 0; i < 200000; ++i) {
+        state = state * 1664525u + 1013904223u;
+        const float nearDepth = (1u + (state & 0xffffu)) / 16.0f;
+        const float farDepth = nearDepth + 0.125f + (state >> 16) * 4.0f;
+        const unsigned a = (state >> 1) & 32767;
+        const unsigned b = (state >> 17) & 32767;
+        CheckHardwareDepth(a, b, (a + b) / 2, nearDepth, farDepth);
+    }
+    CheckHardwareDepth(1, 1, 1, 1, 1.0001f);
+    CheckHardwareDepth(65000, 65000, 65000, 1, 1000000);
+    CheckHardwareDepth(12, 13, 14, 20, 0);
+}
+
 void TestDepthBuckets() {
     std::uint16_t bucket = 999;
     assert(helengine::ps1::Ps1DepthBucket::ToCombinedSceneBucket(0) == 256);
@@ -208,6 +238,7 @@ int main() {
     TestTextGlyphCache();
     TestFrameOverlayText();
     TestDepthBuckets();
+    TestHardwareDepth();
     TestCubeMesh();
     TestRotationClock();
     return 0;

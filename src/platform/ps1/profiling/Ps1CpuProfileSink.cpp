@@ -127,6 +127,14 @@ void Ps1CpuProfileSink::RecordNativeStage(std::uint32_t stageId, std::uint64_t e
     Window.AddStage(stageId, elapsedMicroseconds);
 }
 
+void Ps1CpuProfileSink::RecordClipRoutes(std::uint32_t inputs, std::uint32_t rejected,
+                                           std::uint32_t side, std::uint32_t general) {
+    MeshInputs += inputs;
+    SideRejected += rejected;
+    SideClipped += side;
+    GeneralClipped += general;
+}
+
 void Ps1CpuProfileSink::RecordHostTimings(std::uint64_t updateMicroseconds,
                                           std::uint64_t boundaryMicroseconds,
                                           std::uint64_t drawMicroseconds,
@@ -138,6 +146,7 @@ void Ps1CpuProfileSink::RecordHostTimings(std::uint64_t updateMicroseconds,
         HostDrawTotalUs = 0;
         HostBetweenTotalUs = 0;
         HostFrameCount = 0;
+        MeshInputs = SideRejected = SideClipped = GeneralClipped = 0;
         ObservedResetCount = current.Resets;
     }
     if (HostFrameCount != 0u) {
@@ -223,6 +232,12 @@ const char* Ps1CpuProfileSink::CoreStageName(std::uint32_t stageId) {
         case UiSpritePacket: return "ui_sprite_packet";
         case UiShapePacket: return "ui_shape_packet";
         case UiSpriteGeometry: return "ui_sprite_geometry";
+        case UiDrawQueue: return "ui_draw_queue";
+        case MeshPrepare: return "mesh_prepare";
+        case MeshQueue: return "mesh_queue";
+        case UiTransform: return "ui_transform";
+        case UiClip: return "ui_clip";
+        case UiCache: return "ui_cache";
         default: return "unknown";
     }
 }
@@ -259,6 +274,11 @@ void Ps1CpuProfileSink::EmitPendingReport() {
                       boundaryMilliseconds, betweenMilliseconds, static_cast<unsigned>(report.SceneId),
                       static_cast<unsigned>(report.Dropped), static_cast<unsigned>(report.Resets),
                       static_cast<unsigned>(report.FirstVblank), static_cast<unsigned>(report.LastVblank));
+    if (MeshInputs) {
+        ramsyscall_printf("HE_CPU_CLIP inputs=%u side_rejected=%u side_clipped=%u general_clipped=%u\n",
+                          static_cast<unsigned>(MeshInputs), static_cast<unsigned>(SideRejected),
+                          static_cast<unsigned>(SideClipped), static_cast<unsigned>(GeneralClipped));
+    }
     char milliseconds[16]{};
     for (std::size_t i = 0; i < report.StageCount; ++i) {
         const Ps1CpuProfileWindow::StageRow& row = report.Stages[i];
@@ -270,16 +290,18 @@ void Ps1CpuProfileSink::EmitPendingReport() {
     for (std::size_t i = 0; i < report.ComponentCount; ++i) {
         const Ps1CpuProfileWindow::ComponentRow& row = report.Components[i];
         if (!Ps1CpuProfileWindow::TryFormatMilliseconds(row.TotalMicroseconds, row.Calls, milliseconds)) continue;
-        ramsyscall_printf("HE_CPU_COMPONENT index=%u type=%s hash=%08x owner=%u identity=%p avg_ms=%s calls=%u\n",
+        // PSoXide's BIOS formatter leaves %p unconsumed, shifting every following variadic argument.
+        ramsyscall_printf("HE_CPU_COMPONENT index=%u type=%s hash=%08x owner=%u identity=0x%08x avg_ms=%s calls=%u\n",
                           static_cast<unsigned>(row.Index), FindTypeName(row.TypeHash, report),
                           static_cast<unsigned>(row.TypeHash), static_cast<unsigned>(row.OwnerSceneEntityId),
-                          reinterpret_cast<const void*>(row.Identity), milliseconds, static_cast<unsigned>(row.Calls));
+                          static_cast<unsigned>(row.Identity), milliseconds, static_cast<unsigned>(row.Calls));
     }
     ramsyscall_printf("HE_CPU_WINDOW_END dropped=%u resets=%u clock_faults=%u vblank_first=%u vblank_last=%u\n",
                       static_cast<unsigned>(report.Dropped), static_cast<unsigned>(report.Resets),
                       static_cast<unsigned>(report.ClockFaults), static_cast<unsigned>(report.FirstVblank),
                       static_cast<unsigned>(report.LastVblank));
     Window.ClearReport();
+    MeshInputs = SideRejected = SideClipped = GeneralClipped = 0;
     HostUpdateTotalUs = 0;
     HostBoundaryTotalUs = 0;
     HostDrawTotalUs = 0;

@@ -26,6 +26,44 @@ class Ps1DepthBucket final {
         return true;
     }
 
+    /** Precompute the camera interval in units of 1/128 of a three-vertex depth sum. */
+    struct CameraRange {
+        std::uint32_t Minimum = 0, Maximum = 0, Origin = 0, Span = 0;
+    };
+
+    static CameraRange Prepare(float nearDepth, float farDepth) {
+        if (!(nearDepth > 0 && nearDepth <= 32760 && farDepth > nearDepth && farDepth <= 262144)) return {};
+        const auto lo = static_cast<std::uint32_t>(nearDepth);
+        const auto hi = static_cast<std::uint32_t>(farDepth);
+        const auto origin = static_cast<std::uint32_t>(nearDepth * 384.0f);
+        return {lo + (nearDepth > static_cast<float>(lo)), hi, origin,
+                static_cast<std::uint32_t>(farDepth * 384.0f) - origin};
+    }
+
+    /** Fast route for integer GTE depths. Preserve the original order at rounding boundaries. */
+    static bool TryMapHardware(const CameraRange& range, std::uint32_t a, std::uint32_t b, std::uint32_t c,
+                               float nearDepth, float farDepth, std::uint16_t& bucket) {
+        if (range.Span && a <= 32760 && b <= 32760 && c <= 32760) {
+            if (a < range.Minimum || b < range.Minimum || c < range.Minimum ||
+                a > range.Maximum || b > range.Maximum || c > range.Maximum) return false;
+            // 3 * 32760 * 128 * 256 fits in 32 bits. One integer division yields both quotient and remainder.
+            const auto sum = (a + b + c) * 128u;
+            if (sum >= range.Origin) {
+                const auto numerator = (sum - range.Origin) * BucketCount;
+                const auto index = numerator / range.Span;
+                const auto remainder = numerator % range.Span;
+                // At far <= 2^18, 1/4 depth unit covers Q7 truncation and binary32
+                // rounding of the mean and interval, even at the last bucket.
+                constexpr unsigned margin = 96u * BucketCount;
+                if (index < BucketCount && remainder > margin && range.Span - remainder > margin) {
+                    bucket = static_cast<std::uint16_t>(index);
+                    return true;
+                }
+            }
+        }
+        return TryMap(static_cast<float>(a), static_cast<float>(b), static_cast<float>(c), nearDepth, farDepth, bucket);
+    }
+
     static constexpr std::uint16_t ToCombinedSceneBucket(std::uint16_t sceneBucket) {
         return static_cast<std::uint16_t>(SceneBucketOffset + sceneBucket);
     }

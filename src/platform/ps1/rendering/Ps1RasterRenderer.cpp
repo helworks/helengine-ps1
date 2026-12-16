@@ -401,6 +401,7 @@ bool Ps1RasterRenderer::BeginAuthoredCamera(bool clearEnabled, psyqo::Color clea
     }
     m_nearDepth = nearPlane * Ps1AuthoredProjection::UnitsPerEngineUnit;
     m_farDepth = farPlane * Ps1AuthoredProjection::UnitsPerEngineUnit;
+    m_depthRange = Ps1DepthBucket::Prepare(m_nearDepth, m_farDepth);
     if (m_authoredContext != nullptr && m_authoredContext->BeginCamera(clearEnabled, clearColor)) return true;
     ++m_stats.capacityFailures;
     m_stats.failure = Ps1RenderFailure::Capacity;
@@ -477,7 +478,14 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
         return false;
     }
     const bool lit = normals != nullptr && lighting != nullptr;
-    const bool objectSafe = Ps1CameraClip::WhollyGteSafe(pose, m_nearDepth, m_farDepth);
+#if defined(PS1_CPU_PROFILE)
+    m_stats.meshInputs += indexCount / 3;
+#endif
+    Ps1CameraClip::SideCache sides;
+    const bool objectSafe = Ps1CameraClip::WhollyGteSafe(pose, m_depthRange) ||
+        (vertexCount <= indexCount && Ps1CameraClip::AllVerticesGteSafe(
+            pose, vertices, vertexCount, m_nearDepth, m_farDepth, &sides));
+    const bool directNormals = !lit || (normalScale.X > 0 && normalScale.X == normalScale.Y && normalScale.X == normalScale.Z);
     const auto reject = [&]() {
         ++m_stats.invalid; m_stats.failure = Ps1RenderFailure::Projection;
         context->Cancel(); m_authoredContext = nullptr; return false;
@@ -486,11 +494,27 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
     if (lit) WriteAuthoredLighting(*lighting, color);
     // Attribute colours are already lit by NCCT. Intersections interpolate those colours, not normals.
     const auto packedColor = [](const Ps1ClipVertex& v) {
-        const auto channel = [](float value) { return static_cast<std::uint32_t>(Ps1AuthoredProjection::Round(value)); };
+        const auto channel = [](float value) { return static_cast<std::uint32_t>(Ps1AuthoredProjection::RoundBounded(value)); };
         return channel(v.R) | (channel(v.G) << 8) | (channel(v.B) << 16);
     };
+    const auto shade = [&](const std::int16_t (&n)[3][3], std::uint32_t (&rgb)[3]) {
+        WriteVertex0({n[0][0], n[0][1], n[0][2]});
+        WriteVertex1({n[1][0], n[1][1], n[1][2]});
+        WriteVertex2({n[2][0], n[2][1], n[2][2]});
+        psyqo::GTE::Kernels::ncct();
+        psyqo::GTE::read<psyqo::GTE::Register::RGB0>(&rgb[0]);
+        psyqo::GTE::read<psyqo::GTE::Register::RGB1>(&rgb[1]);
+        psyqo::GTE::read<psyqo::GTE::Register::RGB2>(&rgb[2]);
+        for (unsigned i = 0; i < 3; ++i) {
+            rgb[i] &= 0x00ffffffu;
+            if (!m_stats.litSampled) m_stats.litVertexColors[i] = rgb[i];
+        }
+        m_stats.litSampled = true;
+    };
     const auto emit = [&](const Ps1CubeMesh::Position& p0, const Ps1CubeMesh::Position& p1,
-                          const Ps1CubeMesh::Position& p2, const Ps1ClipVertex (&attributes)[3], bool hardwareDepths) -> bool {
+                          const Ps1CubeMesh::Position& p2, const Ps1ClipVertex* attributes, const std::uint32_t* directRgb,
+                          const std::uint16_t* directIds) -> bool {
+        const bool hardwareDepths = directRgb != nullptr || directIds != nullptr;
         WriteVertex0(p0);
         WriteVertex1(p1);
         WriteVertex2(p2);
@@ -502,6 +526,17 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             context->Cancel();
             m_authoredContext = nullptr;
             return false;
+        }
+        // RTPT populated the SXY FIFO. NCLIP consumes it in place and leaves SZ intact.
+        psyqo::GTE::Kernels::nclip();
+        const std::int32_t mac0 = static_cast<std::int32_t>(psyqo::GTE::readRaw<psyqo::GTE::Register::MAC0, psyqo::GTE::Safe>());
+        if (mac0 == 0) {
+            ++m_stats.degenerate;
+            return true;
+        }
+        if (mac0 > 0 && !doubleSided) {
+            ++m_stats.backfaceRejected;
+            return true;
         }
         psyqo::Vertex a{};
         psyqo::Vertex b{};
@@ -515,24 +550,12 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             psyqo::GTE::read<psyqo::GTE::Register::SZ2>(&depths[1]);
             psyqo::GTE::read<psyqo::GTE::Register::SZ3>(&depths[2]);
         }
-        psyqo::GTE::write<psyqo::GTE::Register::SXY0, psyqo::GTE::Unsafe>(a.packed);
-        psyqo::GTE::write<psyqo::GTE::Register::SXY1, psyqo::GTE::Unsafe>(b.packed);
-        psyqo::GTE::write<psyqo::GTE::Register::SXY2, psyqo::GTE::Safe>(c.packed);
-        psyqo::GTE::Kernels::nclip();
-        const std::int32_t mac0 = static_cast<std::int32_t>(psyqo::GTE::readRaw<psyqo::GTE::Register::MAC0, psyqo::GTE::Safe>());
-        if (mac0 == 0) {
-            ++m_stats.degenerate;
-            return true;
-        }
-        if (mac0 > 0 && !doubleSided) {
-            ++m_stats.backfaceRejected;
-            return true;
-        }
         std::uint16_t bucket = 0;
-        if (!Ps1DepthBucket::TryMap(hardwareDepths ? static_cast<float>(ReadDepth(depths[0])) : attributes[0].Z,
-                                   hardwareDepths ? static_cast<float>(ReadDepth(depths[1])) : attributes[1].Z,
-                                   hardwareDepths ? static_cast<float>(ReadDepth(depths[2])) : attributes[2].Z,
-                                   m_nearDepth, m_farDepth, bucket)) {
+        const bool mapped = hardwareDepths
+            ? Ps1DepthBucket::TryMapHardware(m_depthRange, ReadDepth(depths[0]), ReadDepth(depths[1]),
+                                             ReadDepth(depths[2]), m_nearDepth, m_farDepth, bucket)
+            : Ps1DepthBucket::TryMap(attributes[0].Z, attributes[1].Z, attributes[2].Z, m_nearDepth, m_farDepth, bucket);
+        if (!mapped) {
             ++m_stats.invalid;
             m_stats.failure = Ps1RenderFailure::Depth;
             context->Cancel();
@@ -540,9 +563,23 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             return false;
         }
 
-        const std::uint32_t rgb0 = packedColor(attributes[0]);
-        const std::uint32_t rgb1 = packedColor(attributes[1]);
-        const std::uint32_t rgb2 = packedColor(attributes[2]);
+        std::uint32_t shaded[3];
+        if (directIds) {
+            if (lit) {
+                std::int16_t n[3][3];
+                for (unsigned i = 0; i < 3; ++i) {
+                    const auto* normal = normals + directIds[i] * 3;
+                    n[i][0] = normal[0]; n[i][1] = normal[1]; n[i][2] = normal[2];
+                }
+                shade(n, shaded);
+            } else {
+                shaded[0] = shaded[1] = shaded[2] = color.packed & 0xffffffu;
+            }
+            directRgb = shaded;
+        }
+        const std::uint32_t rgb0 = directRgb ? directRgb[0] : packedColor(attributes[0]);
+        const std::uint32_t rgb1 = directRgb ? directRgb[1] : packedColor(attributes[1]);
+        const std::uint32_t rgb2 = directRgb ? directRgb[2] : packedColor(attributes[2]);
         if (texture != nullptr) {
             auto* fragment = context->TryReserveTexturedTriangle();
             if (fragment == nullptr) {
@@ -552,9 +589,12 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
                 return false;
             }
             const psyqo::Vertex points[3] = {a, b, c};
-            const Ps1MeshUv triangleUvs[3] = {{attributes[0].U, attributes[0].V}, {attributes[1].U, attributes[1].V}, {attributes[2].U, attributes[2].V}};
+            Ps1MeshUv triangleUvs[3];
+            for (unsigned i = 0; i < 3; ++i) {
+                triangleUvs[i] = directIds ? uvs[directIds[i]] : Ps1MeshUv{attributes[i].U, attributes[i].V};
+            }
             const psyqo::Color colors[3] = {{.packed = rgb0 & 0x00ffffffu}, {.packed = rgb1 & 0x00ffffffu}, {.packed = rgb2 & 0x00ffffffu}};
-            if (!BuildPs1TexturedTriangle(fragment->primitive, points, triangleUvs, colors, *texture) ||
+            if (!BuildPs1MeshTriangle(fragment->primitive, points, triangleUvs, colors, *texture, !hardwareDepths) ||
                 !context->Insert(*fragment, bucket)) {
                 ++m_stats.invalid;
                 m_stats.failure = Ps1RenderFailure::Projection;
@@ -595,43 +635,88 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
         ++m_stats.submittedTriangles;
         return true;
     };
+    // Direct path: all vertices are in the GTE volume and the normal transform is
+    // a rotation only. Validate referenced inputs even for faces rejected by NCLIP.
+    const auto point = [&](unsigned index) {
+        const auto* p = vertices + index * 3;
+        return Ps1CubeMesh::Position{p[0], p[1], p[2]};
+    };
+    if (objectSafe && directNormals) {
+        for (std::uint32_t triangle = 0; triangle < indexCount; triangle += 3) {
+            const auto* ids = indices + triangle;
+            for (unsigned i = 0; i < 3; ++i) {
+                if (ids[i] >= vertexCount) return reject();
+                if (texture && !IsPs1MeshUvValid(uvs[ids[i]])) return reject();
+                if (lit && !Ps1AuthoredLighting::IsValidNormal(normals + ids[i] * 3)) return reject();
+            }
+            if (!emit(point(ids[0]), point(ids[1]), point(ids[2]), nullptr, nullptr, ids)) return false;
+        }
+        return true;
+    }
     // Clip resets the output count and writes every live vertex. Reuse this buffer across triangles.
     Ps1ClipPolygon clipped{};
     for (std::uint32_t triangle = 0; triangle < indexCount; triangle += 3) {
         const std::uint16_t ids[3] = {indices[triangle], indices[triangle + 1], indices[triangle + 2]};
+        unsigned side = 0;
+        if (sides.Valid && !objectSafe) {
+            for (auto id : ids) {
+                if (id >= vertexCount || (texture && !IsPs1MeshUvValid(uvs[id]))) return reject();
+            }
+            const auto& a = sides.Points[ids[0]];
+            const auto& b = sides.Points[ids[1]];
+            const auto& c = sides.Points[ids[2]];
+            const unsigned outside = a.Outside | b.Outside | c.Outside;
+            if (!outside && directNormals) {
+                if (lit) for (auto id : ids) {
+                    if (!Ps1AuthoredLighting::IsValidNormal(normals + id * 3)) return reject();
+                }
+                if (!emit(point(ids[0]), point(ids[1]), point(ids[2]), nullptr, nullptr, ids)) return false;
+                continue;
+            }
+            const unsigned nearby = a.Nearby | b.Nearby | c.Nearby;
+            if (outside && !(nearby & (nearby - 1))) {
+                if (a.Outside & b.Outside & c.Outside) {
+#if defined(PS1_CPU_PROFILE)
+                    ++m_stats.sideRejected;
+#endif
+                    continue;
+                }
+                side = nearby;
+            }
+        }
         Ps1ClipVertex input[3]{};
+        const std::uint32_t baseRgb = color.packed & 0x00ffffffu;
+        std::uint32_t rgb[3] = {baseRgb, baseRgb, baseRgb};
         for (unsigned i = 0; i < 3; ++i) {
             if (ids[i] >= vertexCount) return reject();
-            if (!objectSafe) input[i] = Ps1CameraClip::Transform(pose, &vertices[ids[i] * 3]);
+            if (!objectSafe) {
+                if (sides.Valid) {
+                    const auto& v = sides.Points[ids[i]];
+                    input[i].X = v.X; input[i].Y = v.Y; input[i].Z = v.Z;
+                } else input[i] = Ps1CameraClip::Transform(pose, &vertices[ids[i] * 3]);
+            }
             if (texture != nullptr) {
                 input[i].U = uvs[ids[i]].U; input[i].V = uvs[ids[i]].V;
-                if (!__builtin_isfinite(input[i].U) || !__builtin_isfinite(input[i].V) ||
-                    input[i].U < 0 || input[i].U > 1 || input[i].V < 0 || input[i].V > 1) return reject();
+                if (!IsPs1MeshUvValid(uvs[ids[i]])) return reject();
             }
-            input[i].R = color.r; input[i].G = color.g; input[i].B = color.b;
         }
-        if (objectSafe) clipped.Count = 3;
-        else if (!Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
-        if (clipped.Count < 3) continue;
         if (lit) {
             std::int16_t scaledNormals[3][3];
+            bool valid = true;
             for (unsigned i = 0; i < 3; ++i) {
-                if (!Ps1AuthoredLighting::TryScaleNormal(&normals[ids[i]*3], normalScale, scaledNormals[i])) return reject();
+                const auto* n = normals + ids[i]*3;
+                if (directNormals) {
+                    valid = valid && Ps1AuthoredLighting::IsValidNormal(n);
+                    for (unsigned j = 0; j < 3; ++j) scaledNormals[i][j] = n[j];
+                } else valid = valid && Ps1AuthoredLighting::TryScaleNormal(n, normalScale, scaledNormals[i]);
             }
-            WriteVertex0({scaledNormals[0][0], scaledNormals[0][1], scaledNormals[0][2]});
-            WriteVertex1({scaledNormals[1][0], scaledNormals[1][1], scaledNormals[1][2]});
-            WriteVertex2({scaledNormals[2][0], scaledNormals[2][1], scaledNormals[2][2]});
-            psyqo::GTE::Kernels::ncct();
-            std::uint32_t rgb[3]{};
-            psyqo::GTE::read<psyqo::GTE::Register::RGB0>(&rgb[0]);
-            psyqo::GTE::read<psyqo::GTE::Register::RGB1>(&rgb[1]);
-            psyqo::GTE::read<psyqo::GTE::Register::RGB2>(&rgb[2]);
-            for (unsigned i = 0; i < 3; ++i) {
-                input[i].R = rgb[i] & 255u; input[i].G = (rgb[i] >> 8) & 255u; input[i].B = (rgb[i] >> 16) & 255u;
-                if (!m_stats.litSampled) m_stats.litVertexColors[i] = rgb[i] & 0x00ffffffu;
+            if (!valid) {
+                // As before, invalid normals on fully clipped triangles do not cancel the frame.
+                if (!objectSafe && Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth,
+                    static_cast<float>(pose.ProjectionDistance), clipped) && clipped.Count < 3) continue;
+                return reject();
             }
-            m_stats.litSampled = true;
-            if (!objectSafe && !Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
+            shade(scaledNormals, rgb);
         }
         bool safe = pose.VertexScale == 1.0f;
         if (!objectSafe) for (const auto& v : input) {
@@ -640,15 +725,45 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
                 v.X >= -32760 && v.X <= 32760 && v.Y >= -32760 && v.Y <= 32760;
         }
         if (safe) {
-            const auto point = [&](unsigned i) { const auto* v = &vertices[ids[i]*3]; return Ps1CubeMesh::Position{v[0],v[1],v[2]}; };
-            if (!emit(point(0), point(1), point(2), input, true)) return false;
+            if (!emit(point(ids[0]), point(ids[1]), point(ids[2]), input, rgb, nullptr)) return false;
             continue;
         }
+        // Clip only once, with the final vertex colours. Interior triangles above
+        // used the original GTE coordinates and did not need interpolation.
+        for (unsigned i = 0; i < 3; ++i) {
+            input[i].R = rgb[i] & 255u; input[i].G = (rgb[i] >> 8) & 255u; input[i].B = (rgb[i] >> 16) & 255u;
+        }
+#if defined(PS1_CPU_PROFILE)
+        if (side) ++m_stats.sideClipped;
+        else ++m_stats.generalClipped;
+#endif
+        if (side) {
+            if (!Ps1CameraClip::ClipSide(input, side, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
+        } else if (!Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
+        if (clipped.Count < 3) continue;
         // Only clipped geometry uses camera-space vertices and identity rotation; RTPT still performs projection.
         Ps1GtePose identity{};
         identity.Rotation[0][0] = identity.Rotation[1][1] = identity.Rotation[2][2] = 4096;
         identity.ProjectionDistance = pose.ProjectionDistance;
         WriteAuthoredPose(identity);
+        if (side) {
+            // One plane produces at most a quad. Convert the shared fan vertices once.
+            Ps1CubeMesh::Position points[4];
+            if (clipped.Count > 4) return reject();
+            for (unsigned i = 0; i < clipped.Count; ++i) {
+                std::int16_t v[3];
+                if (!Ps1CameraClip::ToGte(clipped.Vertices[i], 1.0f, v)) return reject();
+                points[i] = {v[0], v[1], v[2]};
+            }
+            if (!emit(points[0], points[1], points[2], clipped.Vertices, nullptr, nullptr)) return false;
+            if (clipped.Count == 4) {
+                clipped.Vertices[1] = clipped.Vertices[2];
+                clipped.Vertices[2] = clipped.Vertices[3];
+                if (!emit(points[0], points[2], points[3], clipped.Vertices, nullptr, nullptr)) return false;
+            }
+            WriteAuthoredPose(pose);
+            continue;
+        }
         float minimum = clipped.Vertices[0].Z, maximum = minimum;
         for (unsigned i = 1; i < clipped.Count; ++i) {
             if (clipped.Vertices[i].Z < minimum) minimum = clipped.Vertices[i].Z;
@@ -661,7 +776,8 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             float bandFar = bandNear * ratio;
             if (bandFar > maximum) bandFar = maximum;
             Ps1ClipPolygon band{};
-            if (!Ps1CameraClip::DepthBand(clipped, bandNear, bandFar, band)) return reject();
+            if (bandNear == minimum && bandFar == maximum) band = clipped;
+            else if (!Ps1CameraClip::DepthBand(clipped, bandNear, bandFar, band)) return reject();
             const float scale = Ps1CameraClip::Normalization(bandNear, bandFar, static_cast<float>(pose.ProjectionDistance));
             for (unsigned fan = 1; fan + 1 < band.Count; ++fan) {
                 const Ps1ClipVertex attributes[3] = {band.Vertices[0], band.Vertices[fan], band.Vertices[fan+1]};
@@ -671,7 +787,7 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
                     if (!Ps1CameraClip::ToGte(attributes[i], scale, converted)) return reject();
                     points[i] = {converted[0], converted[1], converted[2]};
                 }
-                if (!emit(points[0], points[1], points[2], attributes, false)) return false;
+                if (!emit(points[0], points[1], points[2], attributes, nullptr, nullptr)) return false;
             }
             if (bandFar >= maximum) break;
             if (!(bandFar > bandNear)) return reject();

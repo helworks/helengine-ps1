@@ -352,6 +352,9 @@ void Ps1AuthoredScene::frame() {
     helengine_ps1_frame_diagnostics.TransitionActive = m_core->get_SceneManager()->get_IsSceneTransitionActive() ? 1u : 0u;
     helengine_ps1_frame_diagnostics.CameraCount = cameras == nullptr ? 0u : cameras->get_Count();
     MarkFrameStage(Ps1FrameStage::DrawBefore);
+#if defined(PS1_CPU_PROFILE) && !defined(PS1_BENCHMARK_TRACE)
+    const auto priorSubmission = m_renderer.Stats().sceneSequence;
+#endif
     // Core::Draw drives the render manager, which converts the loaded camera and drawable into GTE
     // poses and submits the frame through the shared renderer with the camera's clear color.
     // Keep both parity contexts' submission sequence advancing even while the old camera
@@ -401,6 +404,10 @@ void Ps1AuthoredScene::frame() {
     if (profileCapture) {
         m_cpuProfileSink->RecordHostTimings(updateEndUs - frameStartUs, boundaryEndUs - updateEndUs,
                                            m_lastFrameEndUs - boundaryEndUs, betweenFrameUs);
+        const auto& routes = m_renderer.Stats();
+        if (routes.sceneSequence != priorSubmission) {
+            m_cpuProfileSink->RecordClipRoutes(routes.meshInputs, routes.sideRejected, routes.sideClipped, routes.generalClipped);
+        }
         m_cpuProfileSink->EndFrame(static_cast<std::uint64_t>(m_frameSequence) + 1u, vblankFrame);
     }
 #endif
