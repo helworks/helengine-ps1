@@ -58,6 +58,31 @@ class Reports(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'CPU switch'):
                 capture.capture(None,None,None,dict(cpu_percent=cpu),2,10,cpu_after=delay)
 
+    def test_cd_guard_requires_its_own_build_and_profile(self):
+        import cd_pause
+        self.assertEqual(cd_pause.WARM, capture.WARM_PIN)
+        cdc = bytes.fromhex('64c5a333bb00b85655e61b56059c4b263f6a0f9036970cb809806d01ae525bfe')
+        self.assertEqual(capture.WARMCD_PIN, sha256(b'helworks.ps1.gpu.warmcd.v1\0' +
+                         bytes.fromhex(cd_pause.WARM) + cdc).hexdigest())
+        for delay, speed in ((0,8),(1,1)):
+            cfg = dict(cpu_percent=8000, io=dict(cd_read=speed))
+            with self.assertRaisesRegex(ValueError,'CD pause guard'):
+                capture.capture(None,None,None,cfg,2,10,cpu_after=delay,cd_pause_guard=True)
+
+    def test_last_dispatch_window(self):
+        tail = dict(last_draw_frame=325, trailing_frames=575)
+        capture.require_activity(tail, 80, None)
+        capture.require_activity(tail, 80, 575)
+        with self.assertRaisesRegex(ValueError, 'idle for 575'):
+            capture.require_activity(tail, 80, 574)
+        with self.assertRaisesRegex(ValueError, 'after CPU switch'):
+            capture.require_activity(tail, 325, 575)
+        capture.require_activity(dict(last_draw_frame=900,trailing_frames=0), 330, 0)
+        for dispatch, limit in ((False,1),(True,-1),(True,900),(True,True)):
+            with self.assertRaisesRegex(ValueError,'idle frame limit'):
+                capture.capture(None,None,None,{},900,100,
+                                dispatch=dispatch,max_idle_frames=limit)
+
     def test_cross_frame(self):
         data = rows(control(0x04000002), 0x020000ff, write(0,source='dma'),
                     write(0x00100040,source='dma', frame=2))

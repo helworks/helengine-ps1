@@ -35,7 +35,47 @@ Em 16/12/2026, o ensaio usou a cena A do piloto de Code, com controle neutro e v
 
 As quatro primeiras linhas produziram a mesma VRAM em F900. A alteração da GPU mudou a sequência de comandos GP1 a partir de F330. Nas execuções com troca de CPU e CD padrão, as primeiras 9.285 palavras e os primeiros 2.322 despachos coincidiram byte a byte até F800 com a referência de 256 MiB e GPU a 8000%. As duas execuções com troca coincidiram até F900, excluídos cabeçalho e rodapé de cada arquivo. A execução de 1.200 quadros teve 6.722 palavras da CPU, 326.365 do DMA, zero rejeições, zero perdas e zero despachos sem vínculo. O SHA-256 dos despachos foi `8322ff412f906afdb962de460b7a69cc055c6af0abfc8754139c078ec500212c`.
 
-Com leitura a 8× ou 16× e busca a 1×, o último desenho ocorreu em F80. As duas execuções de 900 quadros falharam no critério de atividade após a troca. A combinação de CPU a 8000% desde o boot e leitura e busca a 16× excedeu o tempo do avanço. Os multiplicadores programados não medem a taxa de dados entregue. Contar despachos também não mede FPS.
+No build `warm`, com leitura a 8× ou 16× e busca a 1×, o último desenho ocorreu em F80. As duas execuções de 900 quadros falharam no critério de atividade após a troca. A combinação de CPU a 8000% desde o boot e leitura e busca a 16× excedeu o tempo do avanço.
+
+### Leitura acelerada com pausa do CD
+
+A variante `warmcd` dá prioridade ao comando de pausa do leitor já em curso. Em F80, o controlador original a 8× manteve 2.048 bytes pendentes, confirmação de comando e destino no setor 16. A 7×, o buffer estava vazio e o destino chegou ao setor 20 em F83. Para evitar a entrega de mais um setor durante o processamento da pausa, [cd_pause.py](cd_pause.py) reagenda a leitura para o próximo evento do comando. A condição exclui velocidade normal, áudio CD-DA, modo XA e busca.
+
+Prepare uma árvore independente com `prepare_build.py "$CORE" warmcd --mcp-source "$MCP_SOURCE"`. Recompile também `cdc.cpp` e instale o par e o manifesto em `$BUNDLE/warmcd`. Para repetir o teste em uma saída nova, use o ambiente da seção de captura abaixo.
+
+```bash
+python3 -B capture.py "$BUNDLE" "$CUE" "$OUT" --frames 1200 --cpu 8000 --cpu-after 800 --gpu 8000 --ram 256 --cd-read 16 --cd-seek 16 --cd-pause-guard
+python3 -B inspector.py "$OUT/words.jsonl" "$OUT/dispatch.jsonl" "$OUT/inspector.html" --frame 1200
+```
+
+O relatório registra `cdPauseGuard=true` e a identidade do build. O parâmetro é opcional e requer `--cpu-after` e leitura acelerada. O par `warm` permanece disponível para comparação.
+
+Todos os multiplicadores inteiros de leitura de 2× a 16× com busca a 1× tiveram despachos em F900. A 7×, comandos, despachos e VRAM final coincidiram com as duas execuções anteriores à correção. A tabela usa como marco o primeiro quadro com pelo menos 90 comandos de desenho submetidos. Cada um desses quadros teve 179 despachos. O recorte e a posição do buffer de vídeo podem diferir entre perfis.
+
+| Leitura / busca | Primeiro quadro com ≥ 90 comandos | Despachos até F900 |
+| --- | ---: | ---: |
+| 1× / 1× (referência `warm`) | 828 | 15.755 |
+| 4× / 1× | 701 | 31.037 |
+| 7× / 1× | 681 | 33.093 |
+| 8× / 1× | 678 | 33.467 |
+| 16× / 1× | 667 | 34.589 |
+| 16× / 16× | 564 | 45.163 |
+
+A 16× / 16×, as duas execuções coincidiram byte a byte até F900 nas 211.627 palavras e nos 45.163 despachos, excluídos cabeçalhos e rodapés. Até F1200 foram 466.952 palavras, 101.470 despachos e zero perdas, rejeições ou despachos sem vínculo. O SHA-256 da trilha de despachos foi `29b69f511e5ba4cc1024a6eef4e6141e09e4258d8b7181dbc70952e31afed78b`. Os multiplicadores programados não medem a taxa de dados entregue. Contar despachos também não mede FPS.
+
+### Antecipar o clock da CPU na cena A
+
+Com GPU a 8000%, 256 MiB e os quatro fatores de I/O em 16×, a ativação da CPU a 8000% em F326 deixou o último desenho em F325. A ativação em F327, F328, F329, F330 e F331 chegou a F900. Esses limites dependem da mídia e do perfil. Para repetir a configuração do ensaio longo, deixe a CPU em 100% até o fim de F330.
+
+```bash
+python3 -B capture.py "$BUNDLE" "$CUE" "$OUT" --frames 1200 \
+  --cpu 8000 --cpu-after 330 --gpu 8000 --ram 256 --cd-pause-guard \
+  --cd-read 16 --cd-seek 16 --card-read 16 --card-write 16 --max-idle-frames 0
+```
+
+Com a troca em F331, houve 566.340 palavras e 123.392 despachos até F1200, sem perdas ou rejeições. O SHA-256 da trilha de despachos foi `dbb4b6cb4181e7d417401f4ece4de8c6b3f0da556cc915a8cebb92d0a9f9f016`. A repetição dos primeiros 900 quadros coincidiu nas 310.097 palavras e nos 66.881 despachos. Trocar em F327 também produziu os mesmos eventos até F900 e a mesma VRAM em F900. A cena não mede a velocidade do cartão.
+
+A opção local `--max-idle-frames 0` exige desenho no último quadro. O controlador usado no servidor já registrava `last_draw_frame` e `trailing_frames`, conferidos após os ensaios. A nova opção aplica essa verificação antes de emitir o relatório. Ajuste o limite para cenas que não desenham a cada quadro. Com a troca em F81, por exemplo, a GPU ainda desenhou até F325 e depois ficou 575 quadros sem atividade. Verificar apenas a existência de um despacho após a troca deixaria esse caso passar.
 
 ## Inspeção sem emulador
 

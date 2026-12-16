@@ -40,25 +40,30 @@ def prepare(core, mode):
     if mode != 'trace':
         apply_execution.instrument(core)
         pin = derived(pin, 'helworks.ps1.gpu.dispatch.v1', [gpu, psx/'helworks_gpu_execution.h'])
-    if mode in ('window', 'warm'):
+    if mode in ('window', 'warm', 'warmcd'):
         text = gpu.read_text(encoding='utf8')
         old = 'void GPU_ResetTS(void)\n{\n lastts = 0;\n}'
         if text.count(old) != 1:
             raise ValueError('unexpected GPU frame boundary')
         gpu.write_bytes(text.replace(old, END).encode())
         pin = derived(pin, 'helworks.ps1.gpu.window.v1', [gpu])
-    if mode == 'warm':
+    if mode in ('warm', 'warmcd'):
         import warm
         if pin != warm.WINDOW:
             raise ValueError('wrong window base')
         pin = derived(pin, 'helworks.ps1.gpu.warm.v1', warm.instrument(psx))
+    if mode == 'warmcd':
+        import cd_pause
+        if pin != cd_pause.WARM:
+            raise ValueError('wrong warm base')
+        pin = derived(pin, 'helworks.ps1.gpu.warmcd.v1', cd_pause.instrument(psx))
     return pin
 
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('core', type=Path)
-    cli.add_argument('mode', choices=['trace','dispatch','window','warm'])
+    cli.add_argument('mode', choices=['trace','dispatch','window','warm','warmcd'])
     cli.add_argument('--mcp-source', type=Path, help='separate copy with the hardware profile applied')
     args = cli.parse_args()
     pin = prepare(args.core, args.mode)

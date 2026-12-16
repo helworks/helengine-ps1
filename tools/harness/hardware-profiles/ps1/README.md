@@ -110,9 +110,17 @@ bash "$H/ps1/test_card.sh" "$core" "$TMPDIR"
 
 O Mednafen e o MCP Linux x86-64 foram compilados e ligados em `builds/helengine-ps1/ps1-gpu-8000`. As bibliotecas de runtime ficam em `runtime`. A compilação do MCP requer glibc 2.39 e se identifica como `unknown-dirty` porque os fontes foram preparados sem o diretório Git.
 
-No [ensaio do Demo Disc](../../ps1-gpu-trace/README.md#demo-disc-no-servidor-linux), a cena A do piloto de Code funcionou com 256 MiB e GPU a 8000%. A CPU a 8000% desde o boot deixou de produzir desenhos após F329. No tracer, use `--cpu 8000 --cpu-after 800` com a variante `warm` para iniciar a 100% e acelerar a partir de F801. Essa configuração manteve atividade até F1200. A leitura a 4× com busca a 2× passou no teste de 900 quadros. A leitura a 8× ou 16× com busca normal interrompeu os desenhos em F80.
+No [ensaio do Demo Disc](../../ps1-gpu-trace/README.md#demo-disc-no-servidor-linux), a cena A do piloto de Code funcionou com 256 MiB e GPU a 8000%. A CPU a 8000% desde o boot deixou de produzir desenhos após F329. No tracer, use `--cpu 8000 --cpu-after 800` para iniciar a 100% e acelerar a partir de F801. A variante `warm` deixou de desenhar em F80 com leitura a 8× ou 16×. A [variante warmcd](../../ps1-gpu-trace/README.md#leitura-acelerada-com-pausa-do-cd) com `--cd-pause-guard` chegou a F1200 com leitura e busca a 16×. Ainda falta medir a taxa efetiva de transferência.
 
-Faltam a restauração de um save real com 256 MiB e a medição da taxa efetiva em uma cena. Os ensaios de GP0 medem a sinalização de término de um comando.
+## Save e replay com 256 MiB
+
+O [teste de restauração](restore_probe.py) usa o par `window` em uma geração nova com CPU a 100%, GPU a 8000% e controle neutro. Rode apenas na cópia de ensaio da cena A com o mesmo ambiente Linux do tracer. Ele escreve quatro bytes ao fim de cada banco adicional de 2 MiB. O jogo do teste usa a memória baixa. Mantenha os estados e registros na máquina do ensaio.
+
+```bash
+python3 -B ps1/restore_probe.py "$BUNDLE" "$CUE" "$OUT" --cd-read 7
+```
+
+O ensaio a 7× salvou 275.258.312 bytes em F900, avançou 24 quadros, trocou os 127 marcadores e restaurou o estado na mesma geração. Todos os marcadores voltaram e a amostra do primeiro banco coincidiu. O SHA-256 de toda a VRAM coincidiu com F900 ao restaurar e com F924 ao repetir os 24 quadros. O contador do host chegou a F948. O teste verifica amostras de RAM e toda a VRAM. Restauração em outro processo e troca de clock durante o replay ficam fora deste ensaio.
 
 ## Histórico da versão anterior aos controles de I/O
 

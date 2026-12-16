@@ -15,6 +15,7 @@ from hardware import require
 
 WINDOW_PIN = '80b3f02169e2fc474381827d8e4b27d344a6d77af6d55cf29f31da364b901298'
 WARM_PIN = '34cd46f209a0af05a24b85e290a7357c657082da2d738b23f29000f07adc2a1c'
+WARMCD_PIN = '61eb6b4aba1531e2563a76aedaeaccf1de68267866c075874d17ec98a4018405'
 
 
 def token(cfg):
@@ -45,12 +46,28 @@ def vram(client, launch, frame):
     return digest.hexdigest()
 
 
-def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True, cpu_after=0):
+def require_activity(result, cpu_after, max_idle_frames):
+    last = result['last_draw_frame']
+    if cpu_after:
+        require(last is not None and last > cpu_after, 'no GPU dispatch after CPU switch')
+    if max_idle_frames is not None:
+        require(last is not None and result['trailing_frames'] <= max_idle_frames,
+                f"last GPU dispatch at {last}, idle for {result['trailing_frames']} frames")
+
+
+def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True, cpu_after=0,
+            cd_pause_guard=False, max_idle_frames=None):
     require(type(frames) is int and frames > 0 and type(limit) is int and 1 <= limit <= 10_000_000,
             'frame count or word limit')
     require(type(cpu_after) is int and 0 <= cpu_after < frames and cpu_after <= 9999999
             and (not cpu_after or cfg['cpu_percent'] > 100), 'invalid CPU switch frame')
+    require(max_idle_frames is None or (dispatch and type(max_idle_frames) is int
+            and 0 <= max_idle_frames < frames), 'invalid idle frame limit or missing dispatch')
     variant, pin = ('warm', WARM_PIN) if cpu_after else ('window', WINDOW_PIN)
+    if cd_pause_guard:
+        require(cpu_after and cfg.get('io', {}).get('cd_read', 1) > 1,
+                'CD pause guard requires delayed CPU and accelerated CD')
+        variant, pin = 'warmcd', WARMCD_PIN
     binary = (bundle/variant/'emucap-mcp').resolve(strict=True)
     guest = (bundle/variant/'mednafen').resolve(strict=True)
     meta = json.loads(guest.with_suffix('.emucap-build.json').read_bytes(), object_pairs_hook=hardware.unique)
@@ -101,12 +118,14 @@ def capture(bundle, media, output, cfg, frames, limit, *, dispatch=True, cpu_aft
     if cpu_after:
         report['cpuSchedule'] = dict(stockThroughFrame=cpu_after, firstAcceleratedFrame=cpu_after+1,
                                      targetPercent=cfg['cpu_percent'])
+    if cd_pause_guard:
+        report['cdPauseGuard'] = True
     if dispatch:
         from execution.validate import validate
         report['dispatch'] = validate(words, draws, submissions_sha256=summary['sha256'])
-        if cpu_after:
-            require((report['dispatch']['last_draw_frame'] or 0) > cpu_after,
-                    'no GPU dispatch after CPU switch')
+        require_activity(report['dispatch'], cpu_after, max_idle_frames)
+        if max_idle_frames is not None:
+            report['maxIdleFrames'] = max_idle_frames
     with (output/'report.json').open('x', encoding='utf8') as out:
         json.dump(report, out, sort_keys=True, allow_nan=False)
     return report
@@ -123,13 +142,18 @@ if __name__ == '__main__':
                      help='keep CPU at 100%% through frame N, then use --cpu (requires warm build)')
     cli.add_argument('--ram', type=int, default=2)
     cli.add_argument('--submissions-only', action='store_true')
+    cli.add_argument('--max-idle-frames', type=int, metavar='N',
+                     help='reject runs ending with more than N frames without a GPU dispatch')
+    cli.add_argument('--cd-pause-guard', action='store_true',
+                     help='let an in-flight Pause command finish before another fast CD data sector')
     hardware.io_arguments(cli)
     hardware.gpu_argument(cli)
     a = cli.parse_args()
     try:
         cfg = list(hardware.plan('ps1', a.cpu, {'ram':a.ram}, hardware.io_overrides(a), a.gpu).values())[-1]
         r = capture(a.bundle, a.media, a.output, cfg, a.frames, a.limit,
-                    dispatch=not a.submissions_only, cpu_after=a.cpu_after)
+                    dispatch=not a.submissions_only, cpu_after=a.cpu_after,
+                    cd_pause_guard=a.cd_pause_guard, max_idle_frames=a.max_idle_frames)
         print(json.dumps(r['summary'], indent=2))
         if 'dispatch' in r:
             print(json.dumps({k:r['dispatch'][k] for k in ('draws','last_draw_frame','trailing_frames')}))
