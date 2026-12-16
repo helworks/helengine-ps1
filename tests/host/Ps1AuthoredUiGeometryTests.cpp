@@ -313,7 +313,7 @@ int main() {
     assert(count == 0 && fillCount == 0);
     // The persistent loading fill starts empty, then reaches one and two pixels with a
     // visible one-pixel border. Every intermediate progress value is valid geometry.
-    for (unsigned progressWidth = 0; progressWidth <= 256; ++progressWidth) {
+    for (int progressWidth = 0; progressWidth <= 256; ++progressWidth) {
         assert(TryBuildRectTriangles({32.0f, 224.0f}, {static_cast<float>(progressWidth), 7.0f},
             {1.0f, 1.0f}, 0.0f, 1.0f, full, triangles, 64, count, fillCount));
         assert(count == (progressWidth == 0 ? 0 : progressWidth <= 2 ? 2 : 10));

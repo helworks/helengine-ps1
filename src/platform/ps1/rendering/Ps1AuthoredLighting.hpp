@@ -111,31 +111,22 @@ public:
     /// <param name="objectLightMatrix">Receives the per-object 4.12 light matrix.</param>
     static bool TryBuildObjectLightMatrix(const Ps1GteLighting& lighting, const Ps1AuthoredTransform& camera,
                                           const Ps1AuthoredTransform& object, std::int16_t (&objectLightMatrix)[3][3]) {
-        if (!IsUsableNormalScale(object.Scale)) { return false; }
+        float view[3][3], combined[3][3];
+        Ps1AuthoredProjection::ViewRows(camera.Orientation, view);
+        Ps1AuthoredProjection::CombineRotation(view, object.Orientation, combined);
+        return TryLightFromBasis(lighting, object.Scale, combined, objectLightMatrix);
+    }
 
-        float cameraRotation[3][3];
-        Ps1AuthoredProjection::RotationMatrixOf(camera.Orientation, cameraRotation);
-        float view[3][3];
-        for (int row = 0; row < 3; ++row) {
-            const float sign = row == 0 ? 1.0f : -1.0f;
-            for (int column = 0; column < 3; ++column) {
-                view[row][column] = sign * cameraRotation[column][row];
-            }
-        }
-        float objectRotation[3][3];
-        Ps1AuthoredProjection::RotationMatrixOf(object.Orientation, objectRotation);
-        float combined[3][3];
-        for (int row = 0; row < 3; ++row) {
-            for (int column = 0; column < 3; ++column) {
-                float sum = 0.0f;
-                for (int inner = 0; inner < 3; ++inner) {
-                    sum += view[row][inner] * objectRotation[inner][column];
-                }
-                combined[row][column] = sum;
-            }
-        }
-
+    /** Reuse the pose's unquantized rotation. Unused light rows contribute exactly zero. */
+    static bool TryLightFromBasis(const Ps1GteLighting& lighting, Ps1Vector3 scale,
+                                  const float (&combined)[3][3], std::int16_t (&objectLightMatrix)[3][3]) {
+        if (!IsUsableNormalScale(scale)) return false;
         for (int light = 0; light < 3; ++light) {
+            const auto& row = lighting.LightMatrix[light];
+            if (!(row[0] | row[1] | row[2])) {
+                for (int i = 0; i < 3; ++i) objectLightMatrix[light][i] = 0;
+                continue;
+            }
             for (int column = 0; column < 3; ++column) {
                 float sum = 0.0f;
                 for (int inner = 0; inner < 3; ++inner) {

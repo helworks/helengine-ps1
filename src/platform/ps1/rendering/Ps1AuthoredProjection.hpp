@@ -82,6 +82,60 @@ public:
         return Ps1Quaternion{-rotation.X, -rotation.Y, -rotation.Z, rotation.W};
     }
 
+    /** Per-camera constants, replaced before visiting each camera's ordered queue. */
+    struct CameraView {
+        float Rows[3][3];
+        std::int32_t ProjectionDistance;
+    };
+
+    /** World-to-GTE translation and scale used for both visibility and pose construction. */
+    struct ObjectView {
+        Ps1Vector3 Translation;
+        float MaxScale;
+    };
+
+    static void ViewRows(Ps1Quaternion orientation, float (&view)[3][3]) {
+        float rotation[3][3];
+        RotationMatrix(orientation, rotation);
+        for (int column = 0; column < 3; ++column) {
+            view[0][column] = rotation[column][0];
+            view[1][column] = -rotation[column][1];
+            view[2][column] = -rotation[column][2];
+        }
+    }
+
+    /** Zero distance defers an unrepresentable FOV error until a visible mesh requires projection. */
+    static CameraView PrepareCamera(Ps1Quaternion orientation, float fieldOfViewRadians) {
+        CameraView view{};
+        ViewRows(orientation, view.Rows);
+        if (fieldOfViewRadians > 0.0f && fieldOfViewRadians < 3.1f) {
+            const float distance = Round(HalfScreenHeight / tan(fieldOfViewRadians * 0.5f));
+            if (distance >= 1.0f && distance <= 32767.0f) view.ProjectionDistance = static_cast<std::int32_t>(distance);
+        }
+        return view;
+    }
+
+    static ObjectView Locate(const float (&view)[3][3], Ps1Vector3 origin, const Ps1AuthoredTransform& object) {
+        const Ps1Vector3 relative{object.Position.X - origin.X, object.Position.Y - origin.Y, object.Position.Z - origin.Z};
+        float maximum = __builtin_fabsf(object.Scale.X);
+        if (__builtin_fabsf(object.Scale.Y) > maximum) maximum = __builtin_fabsf(object.Scale.Y);
+        if (__builtin_fabsf(object.Scale.Z) > maximum) maximum = __builtin_fabsf(object.Scale.Z);
+        return {Multiply(view, relative), maximum};
+    }
+
+    /** Retain the unscaled basis for lighting, before quantizing the pose to signed 4.12. */
+    static void CombineRotation(const float (&view)[3][3], Ps1Quaternion orientation, float (&combined)[3][3]) {
+        float rotation[3][3];
+        RotationMatrix(orientation, rotation);
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                float sum = 0.0f;
+                for (int inner = 0; inner < 3; ++inner) sum += view[row][inner] * rotation[inner][column];
+                combined[row][column] = sum;
+            }
+        }
+    }
+
     /// <summary>
     /// Builds a pose with bounded 4.12 coefficients. Large scales defer a uniform factor to camera
     /// clipping. Malformed transforms, unrepresentable translation/projection, and invalid normalized
@@ -98,61 +152,42 @@ public:
             !(fieldOfViewRadians > 0.0f) || !(fieldOfViewRadians < 3.1f) || !(boundingRadiusEngineUnits >= 0.0f)) {
             return false;
         }
-        float cameraRotation[3][3];
-        RotationMatrix(camera.Orientation, cameraRotation);
-        // C = F * Rcam^T with F = diag(1, -1, -1): world -> camera -> GTE axes.
-        float view[3][3];
-        for (int row = 0; row < 3; ++row) {
-            const float sign = row == 0 ? 1.0f : -1.0f;
-            for (int column = 0; column < 3; ++column) {
-                view[row][column] = sign * cameraRotation[column][row];
-            }
-        }
-        float objectRotation[3][3];
-        RotationMatrix(object.Orientation, objectRotation);
+        const CameraView view = PrepareCamera(camera.Orientation, fieldOfViewRadians);
+        const ObjectView placement = Locate(view.Rows, camera.Position, object);
+        float basis[3][3];
+        return TryBuildVisiblePose(view, placement, object, boundingRadiusEngineUnits, pose, basis);
+    }
+
+    /** Inputs have already passed the transform and bounding sphere checks. */
+    static bool TryBuildVisiblePose(const CameraView& view, const ObjectView& placement,
+                                    const Ps1AuthoredTransform& object, float boundingRadiusEngineUnits,
+                                    Ps1GtePose& pose, float (&basis)[3][3]) {
+        if (!view.ProjectionDistance) return false;
+        CombineRotation(view.Rows, object.Orientation, basis);
+        const float maxScale = placement.MaxScale;
         const float scale[3] = {object.Scale.X, object.Scale.Y, object.Scale.Z};
-        float maxScale = static_cast<float>(fabs(scale[0]));
-        if (fabs(scale[1]) > maxScale) maxScale = static_cast<float>(fabs(scale[1]));
-        if (fabs(scale[2]) > maxScale) maxScale = static_cast<float>(fabs(scale[2]));
-        // Keep every hardware coefficient representable; the CPU clip path restores this factor.
-        pose.VertexScale = maxScale > 32767.0f / FixedOne ? maxScale : 1.0f;
-        float combined[3][3];
+        // The CPU clip path restores the deferred factor only for oversized objects.
+        const bool deferred = maxScale > 32767.0f / FixedOne;
+        pose.VertexScale = deferred ? maxScale : 1.0f;
         for (int row = 0; row < 3; ++row) {
             for (int column = 0; column < 3; ++column) {
-                float sum = 0.0f;
-                for (int inner = 0; inner < 3; ++inner) {
-                    sum += view[row][inner] * objectRotation[inner][column];
-                }
-                combined[row][column] = sum * scale[column] / pose.VertexScale;
-            }
-        }
-        for (int row = 0; row < 3; ++row) {
-            for (int column = 0; column < 3; ++column) {
-                const float raw = Round(combined[row][column] * FixedOne);
-                if (!__builtin_isfinite(raw) || raw > 32767.0f || raw < -32768.0f) {
-                    return false;
-                }
-                pose.Rotation[row][column] = static_cast<std::int16_t>(raw);
+                float scaled = basis[row][column] * scale[column];
+                if (deferred) scaled /= maxScale;
+                if (!TryRoundInt16(scaled * FixedOne, pose.Rotation[row][column])) return false;
             }
         }
 
-        const Ps1Vector3 relative{object.Position.X - camera.Position.X, object.Position.Y - camera.Position.Y,
-                                  object.Position.Z - camera.Position.Z};
-        const Ps1Vector3 translation = Multiply(view, relative);
+        const Ps1Vector3 translation = placement.Translation;
         const float translationUnits[3] = {translation.X * UnitsPerEngineUnit, translation.Y * UnitsPerEngineUnit,
                                            translation.Z * UnitsPerEngineUnit};
         for (int index = 0; index < 3; ++index) {
-            if (translationUnits[index] > 8388607.0f || translationUnits[index] < -8388608.0f) {
+            if (!__builtin_isfinite(translationUnits[index]) || translationUnits[index] > 8388607.0f || translationUnits[index] < -8388608.0f) {
                 return false;
             }
             pose.Translation[index] = static_cast<std::int32_t>(Round(translationUnits[index]));
         }
 
-        const float projectionDistance = Round(HalfScreenHeight / tan(fieldOfViewRadians * 0.5f));
-        if (!(projectionDistance >= 1.0f) || projectionDistance > 32767.0f) {
-            return false;
-        }
-        pose.ProjectionDistance = static_cast<std::int32_t>(projectionDistance);
+        pose.ProjectionDistance = view.ProjectionDistance;
         // Bound the extra displacement from rounding all nine matrix entries to 4.12, plus per-axis GTE truncation.
         pose.BoundingRadiusUnits = boundingRadiusEngineUnits * maxScale * UnitsPerEngineUnit +
             boundingRadiusEngineUnits * UnitsPerEngineUnit * pose.VertexScale * (1.5f / FixedOne) + 2.0f;
@@ -169,16 +204,22 @@ public:
     /** Sphere rejection is visibility, never a pose failure. Intersecting spheres proceed to triangle clipping. */
     static bool TryDepthVisibility(const Ps1AuthoredTransform& camera, const Ps1AuthoredTransform& object,
                                    float radius, float nearPlane, float farPlane, bool& visible) {
-        if (!IsFinite(camera) || !IsFinite(object) || !ValidDepthRange(nearPlane, farPlane) ||
-            !__builtin_isfinite(radius) || radius < 0) return false;
-        const Ps1Vector3 relative{object.Position.X - camera.Position.X, object.Position.Y - camera.Position.Y, object.Position.Z - camera.Position.Z};
-        const Ps1Vector3 view = Rotate(relative, Conjugate(camera.Orientation));
-        float scale = static_cast<float>(fabs(object.Scale.X));
-        if (fabs(object.Scale.Y) > scale) scale = static_cast<float>(fabs(object.Scale.Y));
-        if (fabs(object.Scale.Z) > scale) scale = static_cast<float>(fabs(object.Scale.Z));
-        const float extent = radius * scale;
-        if (!__builtin_isfinite(view.Z) || !__builtin_isfinite(extent)) return false;
-        visible = -view.Z + extent >= nearPlane && -view.Z - extent <= farPlane;
+        if (!IsFinite(camera) || !ValidDepthRange(nearPlane, farPlane)) return false;
+        CameraView view{};
+        ViewRows(camera.Orientation, view.Rows);
+        ObjectView placement{};
+        return TryLocateVisible(view, camera.Position, object, radius, nearPlane, farPlane, placement, visible);
+    }
+
+    /** The camera transform and depth range are validated once by the camera pass. */
+    static bool TryLocateVisible(const CameraView& view, Ps1Vector3 origin, const Ps1AuthoredTransform& object,
+                                 float radius, float nearPlane, float farPlane, ObjectView& placement, bool& visible) {
+        if (!IsFinite(object) || !__builtin_isfinite(radius) || radius < 0) return false;
+        placement = Locate(view.Rows, origin, object);
+        const float z = placement.Translation.Z;
+        const float extent = radius * placement.MaxScale;
+        if (!__builtin_isfinite(z) || !__builtin_isfinite(extent)) return false;
+        visible = z + extent >= nearPlane && z - extent <= farPlane;
         return true;
     }
 
@@ -191,6 +232,16 @@ public:
     /// <summary>Rounds half away from zero using the SDK floor/ceil, which the freestanding toolchain provides.</summary>
     static float Round(float value) {
         return value >= 0.0f ? static_cast<float>(floor(static_cast<double>(value) + 0.5)) : static_cast<float>(ceil(static_cast<double>(value) - 0.5));
+    }
+
+    /// <summary>Quantizes an already scaled GTE component without invoking double floor/ceil on the PS1.</summary>
+    static bool TryRoundInt16(float value, std::int16_t& result) {
+        // Check both half-unit boundaries before casting. This also rejects infinities and NaN.
+        if (!(value > -32768.5f && value < 32767.5f)) return false;
+        // Adding 0.5f to the float immediately below 0.5f rounds to 1.0f. Handle that interval first.
+        if (value > -0.5f && value < 0.5f) result = 0;
+        else result = static_cast<std::int16_t>(value < 0 ? value - 0.5f : value + 0.5f);
+        return true;
     }
 
     /// <summary>Converts a unit-scale model vertex to 16-bit GTE units; out-of-range vertices are rejected.</summary>

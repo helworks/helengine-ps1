@@ -595,6 +595,8 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
         ++m_stats.submittedTriangles;
         return true;
     };
+    // Clip resets the output count and writes every live vertex. Reuse this buffer across triangles.
+    Ps1ClipPolygon clipped{};
     for (std::uint32_t triangle = 0; triangle < indexCount; triangle += 3) {
         const std::uint16_t ids[3] = {indices[triangle], indices[triangle + 1], indices[triangle + 2]};
         Ps1ClipVertex input[3]{};
@@ -608,7 +610,6 @@ bool Ps1RasterRenderer::QueueAuthoredMesh(const Ps1GtePose& pose, const std::int
             }
             input[i].R = color.r; input[i].G = color.g; input[i].B = color.b;
         }
-        Ps1ClipPolygon clipped{};
         if (objectSafe) clipped.Count = 3;
         else if (!Ps1CameraClip::Clip(input, m_nearDepth, m_farDepth, static_cast<float>(pose.ProjectionDistance), clipped)) return reject();
         if (clipped.Count < 3) continue;

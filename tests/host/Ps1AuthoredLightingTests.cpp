@@ -179,5 +179,29 @@ int main() {
     degenerate.Direction = Ps1Vector3{0.0f, 0.0f, 0.0f};
     Ps1GteLighting degenerateLighting{};
     if (Ps1AuthoredLighting::TryBuild(camera, &degenerate, 1, Ps1Vector3{0.0f, 0.0f, 0.0f}, degenerateLighting)) return 27;
+
+    // Reuse one camera for consecutive drawables. Lighting uses the unscaled basis even
+    // when the object mirrors an axis or defers a large scale to the clipping pass.
+    using Projection = helengine::ps1::Ps1AuthoredProjection;
+    const auto view = Projection::PrepareCamera(identity, Projection::TestFieldOfViewRadians);
+    Projection::ObjectView placement{};
+    helengine::ps1::Ps1GtePose pose{};
+    float basis[3][3]{};
+    bool visible = false;
+    auto mesh = Transform({0, 0, 0}, identity);
+    for (int i = 0; i < 2; ++i) {
+        mesh.Position.X = static_cast<float>(i);
+        mesh.Scale = i ? Ps1Vector3{-12, 3, 2} : Ps1Vector3{1, 1, 1};
+        if (!Projection::TryLocateVisible(view, camera.Position, mesh, 1, 0.1f, 100, placement, visible) || !visible) return 28;
+        if (!Projection::TryBuildVisiblePose(view, placement, mesh, 1, pose, basis)) return 29;
+        if (pose.Translation[0] != 128 * i || pose.Translation[2] != 640 || pose.ProjectionDistance != 208 ||
+            pose.Rotation[0][0] != (i ? -4096 : 4096) || pose.VertexScale != (i ? 12 : 1)) return 30;
+        std::int16_t rows[3][3] = {{}, {1, 2, 3}, {4, 5, 6}};
+        if (!Ps1AuthoredLighting::TryLightFromBasis(lighting, mesh.Scale, basis, rows)) return 31;
+        if (rows[0][1] != 4096) return 32;
+        for (int axis = 0; axis < 3; ++axis) if (rows[1][axis] || rows[2][axis]) return 33;
+    }
+    mesh.Position.Z = 30;
+    if (!Projection::TryLocateVisible(view, camera.Position, mesh, 1, 0.1f, 100, placement, visible) || visible) return 34;
     return 0;
 }

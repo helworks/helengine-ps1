@@ -251,6 +251,7 @@ void Ps1RenderManager3D::Draw() {
             FrameOpen = false;
             return;
         }
+        View = Ps1AuthoredProjection::PrepareCamera(CameraTransform.Orientation, CameraFieldOfViewRadians);
         const ::CameraClearSettings clearSettings = camera->get_ClearSettings();
         ClearColor = clearSettings.ClearColorEnabled
             ? psyqo::Color{{.r = Channel(clearSettings.ClearColor.X.ToSingle()), .g = Channel(clearSettings.ClearColor.Y.ToSingle()), .b = Channel(clearSettings.ClearColor.Z.ToSingle())}}
@@ -332,8 +333,9 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
     }
     const Ps1AuthoredTransform objectTransform = TransformOf(drawable->get_Parent());
     bool visible = false;
-    if (!Ps1AuthoredProjection::TryDepthVisibility(CameraTransform, objectTransform, model->BoundingRadius(),
-            CameraNearPlane, CameraFarPlane, visible)) {
+    Ps1AuthoredProjection::ObjectView placement{};
+    if (!Ps1AuthoredProjection::TryLocateVisible(View, CameraTransform.Position, objectTransform, model->BoundingRadius(),
+                                                CameraNearPlane, CameraFarPlane, placement, visible)) {
         Reject("PS1_RENDER_POSE_REJECTED");
         FrameOpen = false;
         Renderer.CancelAuthoredFrame();
@@ -341,8 +343,8 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
     }
     if (!visible) return;
     Ps1GtePose pose{};
-    if (!Ps1AuthoredProjection::TryBuildPose(CameraTransform, objectTransform, model->BoundingRadius(),
-                                             CameraFieldOfViewRadians, pose)) {
+    float basis[3][3];
+    if (!Ps1AuthoredProjection::TryBuildVisiblePose(View, placement, objectTransform, model->BoundingRadius(), pose, basis)) {
         Reject("PS1_RENDER_POSE_REJECTED");
         FrameOpen = false;
         Renderer.CancelAuthoredFrame();
@@ -364,7 +366,7 @@ void Ps1RenderManager3D::Visit(::IDrawable3D* drawable) {
             return;
         }
         objectLighting = LightingValue;
-        if (!Ps1AuthoredLighting::TryBuildObjectLightMatrix(LightingValue, CameraTransform, objectTransform, objectLighting.LightMatrix)) {
+        if (!Ps1AuthoredLighting::TryLightFromBasis(LightingValue, objectTransform.Scale, basis, objectLighting.LightMatrix)) {
             Reject("PS1_RENDER_LIGHT_MATRIX_REJECTED");
             FrameOpen = false;
             Renderer.CancelAuthoredFrame();

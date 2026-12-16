@@ -79,6 +79,7 @@ private:
     Ps1RasterRenderer& Renderer;
     Ps1RenderManager2D& Render2D;
     Ps1AuthoredTransform CameraTransform{};
+    Ps1AuthoredProjection::CameraView View{};
     /// <summary>Vertical field of view in radians read from the loaded camera during Draw.</summary>
     float CameraFieldOfViewRadians = 0.0f;
     float CameraNearPlane = 0.0f;

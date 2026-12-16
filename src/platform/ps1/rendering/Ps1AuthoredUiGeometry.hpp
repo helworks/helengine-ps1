@@ -300,6 +300,19 @@ inline bool TryBuildRectTriangles(Ps1UiPoint position, Ps1UiSize size, Ps1UiPoin
     const bool borderCoversInterior = borderThickness > 0.0f &&
         (borderThickness * 2.0f >= width || borderThickness * 2.0f >= height);
 
+    // Opposite corners determine all four pixel coordinates for an axis-aligned solid rect.
+    if (rotationRadians == 0.0f && (borderThickness == 0.0f || borderCoversInterior)) {
+        if (capacity < 2u) return false;
+        Ps1UiVertex first{}, last{};
+        if (!ToScreen(position.x, position.y, viewport, first.x, first.y) ||
+            !ToScreen(position.x + width, position.y + height, viewport, last.x, last.y)) return false;
+        triangles[0] = {first, {last.x, first.y, 0, 0}, last};
+        triangles[1] = {first, last, {first.x, last.y, 0, 0}};
+        count = 2;
+        fillCount = borderCoversInterior ? 0 : 2;
+        return true;
+    }
+
     const Ps1UiPoint outer[4] = {{position.x, position.y}, {position.x + width, position.y},
                                  {position.x + width, position.y + height}, {position.x, position.y + height}};
     const Ps1UiPoint inner[4] = {{position.x + borderThickness, position.y + borderThickness},
