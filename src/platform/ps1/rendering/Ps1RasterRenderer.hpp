@@ -111,6 +111,22 @@ class Ps1RasterRenderer final {
             m_stats.failure = Ps1RenderFailure::Ownership;
             return 0;
         }
+        const unsigned emitted = QueueAuthoredUiSprites(*m_authoredContext, order, count);
+        if (emitted == 0) {
+            ++m_stats.capacityFailures;
+            m_stats.failure = Ps1RenderFailure::Capacity;
+        }
+        m_stats.uiSprites = static_cast<std::uint16_t>(m_stats.uiSprites + emitted);
+        m_stats.uiTriangles = static_cast<std::uint16_t>(m_stats.uiTriangles + 2u * emitted);
+        return emitted;
+    }
+
+    // Native clients can already own the open frame. Keep the packet writer,
+    // texture page setup and both-parity reuse identical to the Core queue.
+    static bool QueueAuthoredUiTriangle(Ps1FrameContext& frame, const Ps1UiVertex (&vertices)[4],
+                                        psyqo::Color color, bool semiTransparent, std::uint16_t bucket);
+    template<class Packet>
+    static unsigned QueueAuthoredUiSprites(Ps1FrameContext& frame, const Packet* const* order, unsigned count) {
         const void* source = nullptr;
         UiTexturePage page;
         const auto emit = [&](psyqo::Prim::TexturedQuad& quad, const Packet& packet) {
@@ -120,15 +136,11 @@ class Ps1RasterRenderer final {
                 source = texture;
             }
             WriteUiSprite(quad, packet.Vertices, page, packet.Color, packet.SemiTransparent);
+            if constexpr (requires { packet.Additive; }) {
+                if (packet.Additive) quad.tpage.set(psyqo::Prim::TPageAttr::FullBackAndFullFront);
+            }
         };
-        const unsigned emitted = m_authoredContext->AppendTexturedQuads(order, count, emit);
-        if (emitted == 0) {
-            ++m_stats.capacityFailures;
-            m_stats.failure = Ps1RenderFailure::Capacity;
-        }
-        m_stats.uiSprites = static_cast<std::uint16_t>(m_stats.uiSprites + emitted);
-        m_stats.uiTriangles = static_cast<std::uint16_t>(m_stats.uiTriangles + 2u * emitted);
-        return emitted;
+        return frame.AppendTexturedQuads(order, count, emit);
     }
 
     bool SubmitAuthoredFrame(psyqo::GPU& gpu, psyqo::Color clearColor);

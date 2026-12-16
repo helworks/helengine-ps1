@@ -806,12 +806,19 @@ bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiVertex (&vertices)[4]
         m_stats.failure = Ps1RenderFailure::Ownership;
         return false;
     }
-    Ps1FrameContext::UiTriangleFragment* fragment = context->TryAppendUiTriangle(bucket);
-    if (fragment == nullptr) {
+    if (!QueueAuthoredUiTriangle(*context, vertices, color, semiTransparent, bucket)) {
         ++m_stats.capacityFailures;
         m_stats.failure = Ps1RenderFailure::Capacity;
         return false;
     }
+    ++m_stats.uiTriangles;
+    return true;
+}
+
+bool Ps1RasterRenderer::QueueAuthoredUiTriangle(Ps1FrameContext& frame, const Ps1UiVertex (&vertices)[4],
+                                                psyqo::Color color, bool semiTransparent, std::uint16_t bucket) {
+    auto* fragment = frame.TryAppendUiTriangle(bucket);
+    if (!fragment) return false;
     auto vertex = [](const Ps1UiVertex& input) {
         return psyqo::Vertex{{.x = input.x, .y = input.y}};
     };
@@ -820,7 +827,6 @@ bool Ps1RasterRenderer::QueueAuthoredUiTriangle(const Ps1UiVertex (&vertices)[4]
     fragment->primitive.setPointA(vertex(vertices[0]));
     fragment->primitive.setPointB(vertex(vertices[1]));
     fragment->primitive.setPointC(vertex(vertices[2]));
-    ++m_stats.uiTriangles;
     return true;
 }
 
