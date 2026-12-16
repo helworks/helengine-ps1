@@ -1,4 +1,7 @@
 #include "platform/ps1/rendering/Ps1FrameContext.hpp"
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+#include "platform/ps1/video/Ps1HvidBackend.hpp"
+#endif
 #include "platform/ps1/rendering/Ps1DepthBucket.hpp"
 
 #include "psyqo/kernel.hh"
@@ -294,7 +297,11 @@ bool Ps1FrameContext::Insert(TexturedQuadFragment& fragment, std::uint16_t bucke
     return true;
 }
 
-bool Ps1FrameContext::Submit(psyqo::GPU& gpu, psyqo::Color clearColor) {
+bool Ps1FrameContext::Submit(psyqo::GPU& gpu, psyqo::Color clearColor
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+                             , Ps1HvidBackend* video
+#endif
+                             ) {
     if (m_state != State::Building) {
         AssertState(false, "PS1_FRAME_SUBMIT_WRONG_STATE");
         return false;
@@ -310,6 +317,12 @@ bool Ps1FrameContext::Submit(psyqo::GPU& gpu, psyqo::Color clearColor) {
             gpu.getNextClear(clear.primitive, m_cameraColors[camera]);
             gpu.chain(clear);
         }
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+        // The first camera clear precedes the video; later camera and UI passes remain overlays.
+        if (camera == 0 && video != nullptr && video->FillPresentationCopy(m_hvidCopy.primitive.data())) {
+            gpu.chain(m_hvidCopy);
+        }
+#endif
         gpu.chain(camera == 0 ? m_table : m_extraTables[camera - 1]);
     }
     m_lastSubmissionSequence = m_buildSequence;

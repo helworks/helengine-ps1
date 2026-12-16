@@ -76,7 +76,10 @@ def pack_archive(declared):
         source = Path(source_path)
         if not source.is_file():
             raise ArchiveError(f"missing declared asset file: {source}")
-        normalized[key] = source.read_bytes()
+        data = source.read_bytes()
+        if key.lower().endswith(".hvid") or source.suffix.lower() == ".hvid" or data.startswith(b"HVID"):
+            raise ArchiveError(f"HVID video must be packaged as an external disc file: {key}")
+        normalized[key] = data
 
     ordered = sorted(normalized.items(), key=lambda item: item[0].encode("utf-8"))
     path_table = bytearray()

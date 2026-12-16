@@ -25,6 +25,10 @@ CXXFLAGS += -std=c++20
 # introduced by another header. The SDK's standalone .dep rule tracks only source changes.
 CPPFLAGS += -Isrc
 EXTRA_LDSCRIPT = linker/retail-memory.ld
+ifeq ($(DEV_8MB),1)
+# Nugget resolves RAM_SIZE when reading ps-exe.ld. Supply it before the scripts.
+LDFLAGS += -Wl,--defsym,RAM_SIZE=8388608 -Wl,--defsym,__ps1_development_8mb=1
+endif
 DEMO_MODE ?= Clear
 CORE_BOOT ?= 0
 AUTHORED ?= 0
@@ -138,6 +142,28 @@ SRCS += $(FLOAT_FDLIBM_SRCS)
 $(call ps1_objects,$(FLOAT_FDLIBM_SRCS)): CFLAGS += -fsingle-precision-constant -fno-builtin -ffp-contract=off
 
 $(call ps1_objects,$(FDLIBM_SRCS)): CFLAGS += -D__LITTLE_ENDIAN -D_IEEE_LIBM
+endif
+
+ifeq ($(HVID_PROBE),1)
+HVID := 1
+TARGET := hvid
+LDFLAGS += -Wl,--wrap=libc_malloc -Wl,--wrap=libc_free -Wl,--wrap=libc_realloc
+LIBRARIES += $(shell $(CC) -print-libgcc-file-name)
+SRCS := src/platform/ps1/video/HvidProbe.cpp src/platform/ps1/Ps1Video.cpp \
+        src/platform/ps1/profiling/Ps1CpuProfileWindow.cpp
+endif
+ifeq ($(HVID),1)
+SRCS += src/platform/ps1/modules/Ps1DiscStream.cpp
+DEFINES += PS1_HVID
+CPPFLAGS += -Ithird_party/nugget
+SRCS += src/platform/ps1/video/Ps1HvidPlayer.cpp src/platform/ps1/video/Ps1HvidVideo.cpp \
+        src/platform/ps1/video/Ps1HvidAudio.cpp \
+        third_party/nugget/bsdec/bsdec.c third_party/nugget/common/crt0/clz.c
+$(call ps1_objects,third_party/nugget/bsdec/bsdec.c src/platform/ps1/video/Ps1HvidPlayer.cpp src/platform/ps1/video/Ps1HvidAudio.cpp src/platform/ps1/video/Ps1HvidVideo.cpp): CPPFLAGS += -O3
+ifeq ($(SCENE_MODULES),1)
+SRCS += src/platform/ps1/video/Ps1HvidBackend.cpp
+$(call ps1_objects,src/platform/ps1/video/Ps1HvidBackend.cpp src/platform/ps1/rendering/Ps1FrameContext.cpp): CXXFLAGS += -frtti
+endif
 endif
 
 # Preserve psyqo.mk's include/ABI flags while redirecting its library recipe.

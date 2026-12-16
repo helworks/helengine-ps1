@@ -13,6 +13,10 @@
 
 namespace helengine::ps1 {
 
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+class Ps1HvidBackend;
+#endif
+
 /**
  * One persistent command context for one display parity.  The clear fragment,
  * triangle fragments, and ordering table remain at stable addresses until the
@@ -87,7 +91,11 @@ class Ps1FrameContext final {
     bool ReuseTexturedQuad(const TexturedQuadFragment& fragment, const void* source, std::uint32_t revision) const;
     void RememberTexturedQuad(const TexturedQuadFragment& fragment, const void* source, std::uint32_t revision);
     bool Insert(TexturedQuadFragment& fragment, std::uint16_t bucket);
-    bool Submit(psyqo::GPU& gpu, psyqo::Color clearColor = DefaultClearColor);
+    bool Submit(psyqo::GPU& gpu, psyqo::Color clearColor = DefaultClearColor
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+                , Ps1HvidBackend* video = nullptr
+#endif
+                );
     void Cancel();
 
     std::uint32_t UsedPackets() const {
@@ -130,6 +138,10 @@ class Ps1FrameContext final {
     std::uint32_t m_budgetCapacity = TriangleCapacity;
     Ps1PacketBudget m_budget{TriangleCapacity};
     ClearFragment m_clear;
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    /** Copy words stay alive with this parity context until its deferred DMA has completed. */
+    psyqo::Fragments::SimpleFragment<eastl::array<unsigned, 4>> m_hvidCopy;
+#endif
     psyqo::OrderingTable<512> m_table;
     /** Separate tables preserve camera order when cameras reuse depth/UI buckets. */
     psyqo::OrderingTable<512> m_extraTables[CameraCapacity - 1];

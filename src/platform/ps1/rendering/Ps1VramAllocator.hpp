@@ -32,6 +32,10 @@ private:
  static std::uint32_t Align(std::uint32_t v,std::uint16_t a) { return (v+a-1u)/a*a; }
  bool Fits(std::uint32_t x,std::uint32_t y,std::uint16_t w,std::uint16_t h) const {
   if(x+w>VramWidth||y+h>VramHeight) return false;
+#if defined(PS1_HVID)
+  // HVID keeps its decoded image beside the display buffers for deferred fullscreen blits.
+  if(x<640u&&x+w>320u&&y<240u) return false;
+#endif
   for(const auto& r:Regions) if(r.width&&x<r.x+r.width&&r.x<x+w&&y<r.y+r.height&&r.y<y+h)return false;
   return true;
  }
@@ -46,6 +50,9 @@ private:
    for(std::uint16_t col=0;col<Capacity+1;++col) {
     if(col&&!Regions[col-1].width)continue;
     std::uint32_t cx=Align(col==0?FirstFreeColumn:Regions[col-1].x+Regions[col-1].width,a);
+#if defined(PS1_HVID)
+    if(cx<640u&&cy<240u)cx=Align(640u,a);
+#endif
     if(pageWidthWords&&cx%TexturePageWidthWords+w>pageWidthWords)cx=Align(cx,TexturePageWidthWords);
     if((cy<bestY||(cy==bestY&&cx<bestX))&&Fits(cx,cy,w,h)){bestX=cx;bestY=cy;}
    }

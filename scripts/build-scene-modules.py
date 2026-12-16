@@ -48,6 +48,8 @@ def resident_command(args, resident_imports):
     sync = [] if os.name == "nt" else ["--output-sync=target"]
     return ["make", "-j" + str(args.jobs), *sync, "BUILD=" + args.configuration,
             "CORE_BOOT=1", "AUTHORED=1", "SCENE_MODULES=1", "CPU_PROFILE=" + str(int(args.cpu_profile)),
+            "HVID=" + str(int(bool(getattr(args, "hvid_root", None)))),
+            "DEV_8MB=" + str(int(bool(getattr(args, "dev_8mb", False)))),
             "PS1_MODULE_IMPORT_FLAGS=" + import_flags, "SDK_DEFINES=" + args.sdk_defines, "all"]
 
 
@@ -108,6 +110,9 @@ def main():
     parser.add_argument("--configuration", required=True)
     parser.add_argument("--sdk-defines", default="")
     parser.add_argument("--cpu-profile", action="store_true")
+    parser.add_argument("--dev-8mb", action="store_true", help="Expand heap and stack for 8 MiB development systems")
+    parser.add_argument("--hvid-root", type=pathlib.Path)
+    parser.add_argument("--hvid-validator", type=pathlib.Path)
     parser.add_argument("--runtime-heap-reserve-bytes", type=int, default=65536)
     parser.add_argument("--jobs", type=int, default=os.environ.get("PS1_BUILD_JOBS", "4"))
     args = parser.parse_args()
@@ -121,6 +126,8 @@ def main():
 
 
 def build(args, root):
+    # Python callers that predate the explicit development option always target retail.
+    args.dev_8mb = getattr(args, "dev_8mb", False)
     generated = root / "generated-core"
     config_hashes = runtime_config_hashes(generated)
     task = root / "scene-modules"
@@ -197,6 +204,19 @@ def build(args, root):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    hvid_receipt = {"schemaVersion": 1, "files": []}
+    if getattr(args, "hvid_root", None):
+        if not args.hvid_validator:
+            raise ValueError("External HVID assets require the engine verifier")
+        hvid_stage = root / "hvid-staged"
+        stage_command = ["python3", "-B", root / "scripts/stage-hvid-assets.py",
+                         "--input-root", args.hvid_root, "--output-root", hvid_stage,
+                         "--validator", args.hvid_validator]
+        for index in range(len(plan["modules"])):
+            stage_command += ["--reserved-name", "MOD" + str(index).zfill(5) + ".BIN"]
+        run(stage_command)
+        hvid_receipt = json.loads((hvid_stage / "manifest.json").read_text(encoding="utf-8"))
 
     packer = load_script("pack-scene-module")
     packer.require_numeric_config(generated / "helcpp_config.hpp", plan.get("numericPolicy"))
@@ -295,14 +315,17 @@ def build(args, root):
     address = arena_layout["arenaEnd"]
     plan["slots"] = list(slots.values())
     measured_plan.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
-    ram_fits = address + cache_budget + args.runtime_heap_reserve_bytes <= 0x801f0000
-    measurement = {"schemaVersion": 1, "retailRamGatePassed": ram_fits,
+    # Keep executable and module addresses in low RAM, extending only the heap and moving the stack.
+    heap_ceiling = 0x807f0000 if args.dev_8mb else 0x801f0000
+    ram_fits = address + cache_budget + args.runtime_heap_reserve_bytes <= heap_ceiling
+    measurement = {"schemaVersion": 1, "retailRamGatePassed": ram_fits and not args.dev_8mb,
+        "ramMiB": 8 if args.dev_8mb else 2, "profileRamGatePassed": ram_fits,
         "residentBssEnd": resident_symbols["__bss_end"],
         "residentRawImageBytes": (pending / "helengine_ps1.ps-exe").stat().st_size - 2048,
         "residentElfSha256": hashlib.sha256(resident_elf.read_bytes()).hexdigest(),
         "partitionPlanSha256": hashlib.sha256(args.plan.read_bytes()).hexdigest(),
         **config_hashes,
-        "slots": list(slots.values()), "arenaEnd": address, "heapCeiling": 0x801f0000,
+        "slots": list(slots.values()), "arenaEnd": address, "heapCeiling": heap_ceiling,
         "maximumSceneCacheByteLength": cache_budget,
         "maximumSceneAssetPayloadBytes": maximum_asset_bytes,
         "persistentAssetPaths": sorted(persistent),
@@ -311,8 +334,8 @@ def build(args, root):
         "discDmaWindowBytes": 2048,
         "cacheBudgetIncludesAllocatorOverhead": False,
         "conservativeRuntimeHeapReserveBytes": args.runtime_heap_reserve_bytes,
-        "runtimeHeapMeasured": False, "remainingAfterArenas": 0x801f0000 - address,
-        "remainingAfterArenasAndCache": 0x801f0000 - address - cache_budget,
+        "runtimeHeapMeasured": False, "remainingAfterArenas": heap_ceiling - address,
+        "remainingAfterArenasAndCache": heap_ceiling - address - cache_budget,
         "modules": [{"moduleId": module["moduleId"], "slot": module["slot"],
             "loadBytes": linked[module["moduleId"]][1]["__module_load_end"] - linked[module["moduleId"]][1]["__module_start"],
             "loadAndBssBytes": linked[module["moduleId"]][1]["__module_end"] - linked[module["moduleId"]][1]["__module_start"]}
@@ -344,19 +367,22 @@ def build(args, root):
     if any(final_symbols.get(name) != address for name, address in abi.items()) or final_symbols["__heap_start"] != resident_symbols["__heap_start"]:
         raise ValueError("Final resident ABI moved after module digest publication")
     run(["python3", "-B", root / "scripts/check-retail-memory.py", "--elf", resident_elf,
-         "--exe", pending / "helengine_ps1.ps-exe"])
+         "--exe", pending / "helengine_ps1.ps-exe", *(["--dev-8mb"] if args.dev_8mb else [])])
     disc_command = ["python3", "-B", root / "scripts/pack-scene-module-disc.py", "--executable", pending / "helengine_ps1.ps-exe",
                     "--archive", task / "ASSETS.BIN", "--output", pending / "helengine_ps1.bin"]
     for index in range(len(plan["modules"])):
         disc_command += ["--module", modules_out / ("MOD" + str(index).zfill(5) + ".BIN")]
+    for video in hvid_receipt["files"]:
+        disc_command += ["--module", root / "hvid-staged" / video["discName"]]
     run(disc_command)
     receipt = {"schemaVersion": 1, "passed": True, "entryPoint": "helengine_ps1.cue",
-        "cpuProfile": args.cpu_profile,
+        "cpuProfile": args.cpu_profile, "externalHvid": hvid_receipt,
         **config_hashes,
         "numericPolicy": plan["numericPolicy"], "residentBuildId": build_id.hex(), "residentImportAddresses": abi, "slots": list(slots.values()),
         "sceneCount": len(plan["scenes"]), "cacheBudgetBytes": cache_budget,
         "runtimeHeapReserveBytes": args.runtime_heap_reserve_bytes,
-        "heapStart": final_symbols["__heap_start"], "heapCeiling": 0x801f0000}
+        "ramMiB": 8 if args.dev_8mb else 2,
+        "heapStart": final_symbols["__heap_start"], "heapCeiling": heap_ceiling}
     (pending / "scene-modules-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     destination = root / "out"
     destination.mkdir(exist_ok=True)

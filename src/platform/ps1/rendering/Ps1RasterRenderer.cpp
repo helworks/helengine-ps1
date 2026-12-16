@@ -98,7 +98,11 @@ bool Ps1RasterRenderer::SubmitContext(psyqo::GPU& gpu, Ps1FrameContext& context,
         m_stats.failure = Ps1RenderFailure::Guard;
         return false;
     }
-    if (!context.Submit(gpu, clearColor)) {
+    if (!context.Submit(gpu, clearColor
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+                        , m_videoBackend
+#endif
+                        )) {
         ++m_stats.ownershipFailures;
         m_stats.failure = Ps1RenderFailure::Submission;
         context.Cancel();

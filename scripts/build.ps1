@@ -20,13 +20,18 @@ param(
     # The shared platform builder forwards environment settings to this authored Release build.
     [switch] $CpuProfile = ($env:HELENGINE_PS1_CPU_PROFILE -eq '1'),
 
+    [switch] $Development8MiB = ($env:HELENGINE_PS1_DEVELOPMENT_8MIB -eq '1'),
+
     [string] $AuthoredContentRoot,
 
     [string] $AuthoredDeclarations,
 
     [string] $RunRoot,
 
-    [string] $SceneModulePlan
+    [string] $SceneModulePlan,
+
+    # External videos remain disc files; this root is never added to authored declarations.
+    [string] $HvidRoot = $env:HELENGINE_PS1_HVID_ROOT
 )
 
 function Read-Ps1BenchmarkConfig {
@@ -74,6 +79,21 @@ if ($sceneModules) {
     if (-not $Authored -or [string]::IsNullOrWhiteSpace($RunRoot)) { throw 'SceneModulePlan requires Authored and an explicit fixed RunRoot.' }
     $SceneModulePlan = (Resolve-Path -LiteralPath $SceneModulePlan).Path
 }
+
+$hvidFiles = @()
+if (-not [string]::IsNullOrWhiteSpace($HvidRoot)) {
+    if (-not [IO.Path]::IsPathRooted($HvidRoot)) { throw 'HvidRoot must be absolute.' }
+    $HvidRoot = (Resolve-Path -LiteralPath $HvidRoot).Path
+    $hvidDirectory = Get-Item -LiteralPath $HvidRoot -Force
+    if (-not $hvidDirectory.PSIsContainer -or ($hvidDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'HvidRoot must be an ordinary directory.' }
+    $hvidFiles = @(Get-ChildItem -LiteralPath $HvidRoot -Force | Where-Object { $_.Extension -ieq '.hvid' })
+    foreach ($video in $hvidFiles) {
+        if ($video.PSIsContainer -or ($video.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "HVID input must be an ordinary file: $($video.FullName)" }
+    }
+    if ($hvidFiles.Count -gt 0 -and -not $sceneModules) { throw 'External HVID videos require the scene-module CD build.' }
+}
+$hasHvid = $hvidFiles.Count -gt 0
+if ($Development8MiB -and -not $sceneModules) { throw 'Development8MiB requires a scene-module CD.' }
 
 if ($CpuProfile -and (-not $Authored -or $Configuration -ne 'Release')) {
     throw 'CpuProfile requires authored Release.'
@@ -125,7 +145,7 @@ if (-not [IO.Path]::IsPathRooted($RunRoot) -or
 $runPathRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($RunRoot)).TrimEnd('\', '/')
 $runRoot = [IO.Path]::GetFullPath($RunRoot).TrimEnd('\', '/')
 if ($runRoot -eq $runPathRoot) { throw 'RunRoot cannot be a volume root.' }
-foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot)) {
+foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot, $HvidRoot)) {
     if ([string]::IsNullOrWhiteSpace($inputRoot)) { continue }
     $inputPath = [IO.Path]::GetFullPath($inputRoot).TrimEnd('\', '/')
     $pathComparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -364,7 +384,7 @@ function Get-InputHashes {
             foreach ($file in $folder.EnumerateFileSystemInfos()) {
                 if ($file.Name -in @('.git','out')) { continue }
                 if ($file -is [IO.DirectoryInfo]) {
-                    if ($Staged -and $folder -eq $base -and $file.Name -cnotin @('generated-core','authored-content','scene-modules')) { continue }
+                    if ($Staged -and $folder -eq $base -and $file.Name -cnotin @('generated-core','authored-content','scene-modules','hvid-input','hvid-tools')) { continue }
                     if ($Staged -and $folder.FullName -ceq ($prefix + 'scene-modules')) { continue }
                     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected input directory link: $($file.FullName)" }
                     $pending.Push($file)
@@ -372,7 +392,7 @@ function Get-InputHashes {
                 }
                 $relative = $file.FullName.Substring($prefix.Length).Replace('\','/')
                 if ($Staged) {
-                    if ($relative -cnotmatch '^(generated-core/|authored-content/|authored-declarations\.json$|scene-modules/partition-plan\.json$)') { continue }
+                    if ($relative -cnotmatch '^(generated-core/|authored-content/|hvid-input/|hvid-tools/|authored-declarations\.json$|scene-modules/partition-plan\.json$)') { continue }
                 } elseif ($file.Name -match '^duckstation(?:[-.].*)?\.(?:log|json)$' -or
                           $file.Name -in $ignoredGeneratedFiles -or $file.Extension -in $ignoredExtensions) { continue }
                 $stream = $file.OpenRead()
@@ -416,7 +436,7 @@ try {
     $cachePathRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($NativeObjectCacheRoot)).TrimEnd('\', '/')
     $NativeObjectCacheRoot = [IO.Path]::GetFullPath($NativeObjectCacheRoot).TrimEnd('\', '/')
     if ($NativeObjectCacheRoot -eq $cachePathRoot) { throw 'NativeObjectCacheRoot cannot be a volume root.' }
-    foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot, $runRoot)) {
+    foreach ($inputRoot in @($sourceRoot, $GeneratedCoreRoot, $AuthoredContentRoot, $HvidRoot, $runRoot)) {
         if ([string]::IsNullOrWhiteSpace($inputRoot)) { continue }
         $inputPath = [IO.Path]::GetFullPath($inputRoot).TrimEnd('\', '/')
         $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -456,6 +476,28 @@ try {
         }
         if ($containerFiles.Count -eq 0) { throw 'Authored declarations list no files.' }
         [IO.File]::WriteAllText((Join-Path $runRoot 'authored-declarations.json'), ([ordered]@{ files = $containerFiles } | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+    }
+
+    # Refresh only wrapper-owned input files, so removals and renames invalidate CD reuse.
+    foreach ($relative in @('hvid-input', 'hvid-tools')) {
+        $hvidStageRoot = Join-Path $runRoot $relative
+        if (Test-Path -LiteralPath $hvidStageRoot) {
+            $stageDirectory = Get-Item -LiteralPath $hvidStageRoot -Force
+            if (-not $stageDirectory.PSIsContainer -or ($stageDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected HVID staging path: $hvidStageRoot" }
+            foreach ($oldFile in Get-ChildItem -LiteralPath $hvidStageRoot -Force) {
+                if ($oldFile.PSIsContainer -or ($oldFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected HVID staging entry: $($oldFile.FullName)" }
+                Remove-Item -LiteralPath $oldFile.FullName -Force
+            }
+        }
+    }
+    if ($hasHvid) {
+        $hvidToolsRoot = Join-Path (Split-Path -Parent $sourceRoot) 'helengine/tools/helvideo'
+        foreach ($tool in @('helvideo.py', 'hvid_format.py', 'spu.py', 'bs_v2.py', 'working_files.py')) {
+            Copy-InputPath -SourcePath (Join-Path $hvidToolsRoot $tool) -DestinationRoot $runRoot -RelativeRoot 'hvid-tools'
+        }
+        foreach ($video in $hvidFiles) {
+            Copy-InputPath -SourcePath $video.FullName -DestinationRoot $runRoot -RelativeRoot 'hvid-input'
+        }
     }
 
     $patchCopy = Join-Path $sourceRoot $sdkPatchRelative
@@ -502,6 +544,8 @@ try {
         [string][bool]$Authored,
         [string][bool]$CpuProfile,
         [string][bool]$sceneModules,
+        [string][bool]$hasHvid,
+        [string][bool]$Development8MiB,
         (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'Makefile') -Algorithm SHA256).Hash.ToLowerInvariant(),
         ($nativeSources -join "`n"),
         $(if ($sceneModules) { Get-Ps1PartitionIdentity (Join-Path $moduleTask 'partition-plan.json') } else { '' }),
@@ -552,6 +596,7 @@ try {
         "CORE_BOOT=$([int][bool]$CoreBoot)",
         "AUTHORED=$([int][bool]$Authored)",
         "CPU_PROFILE=$([int][bool]$CpuProfile)",
+        "HVID=$([int][bool]$hasHvid)",
         "SDK_DEFINES=$($SdkDefine -join ' ')",
         'all'
     )
@@ -562,6 +607,8 @@ try {
             '--plan', '/work/scene-modules/partition-plan.json', '--configuration', $Configuration,
             '--sdk-defines', ($SdkDefine -join ' '))
         if ($CpuProfile) { $dockerArgs += '--cpu-profile' }
+        if ($Development8MiB) { $dockerArgs += '--dev-8mb' }
+        if ($hasHvid) { $dockerArgs += @('--hvid-root', '/work/hvid-input', '--hvid-validator', '/work/hvid-tools/helvideo.py') }
     }
     if ([IO.Path]::DirectorySeparatorChar -eq '/') {
         # Bind-mounted compiler outputs must remain writable by the build host.
@@ -596,8 +643,10 @@ try {
             schema = 1; configuration = $Configuration; core_boot = $true; authored = $true; scene_modules = $true
             reused_verified_artifacts = $reused
             cpu_profile = [bool]$CpuProfile
+            ram_mib = $(if ($Development8MiB) { 8 } else { 2 })
             entry_point = (Join-Path $runRoot 'out\helengine_ps1.cue')
             scene_module_plan = $SceneModulePlan; scene_module_validation = $moduleReceipt
+            hvid_root = $HvidRoot; external_hvid = $(if ($hasHvid) { $moduleReceipt.externalHvid } else { $null })
             source = [ordered]@{ revision = $revision; dirty = $dirty }; docker_image = $dockerImage
             sdk = [ordered]@{ revision = $sdkRevision; submodules = $sdkSubmoduleRevisions }
             math = [ordered]@{ revision = $mathRevision }

@@ -38,8 +38,10 @@ def validate_executable(image):
 def package(executable, archive, modules, output):
     exe_bytes = executable.read_bytes()
     validate_executable(exe_bytes)
+    # Mirror the verified PS-X EXE stack for BIOSes that prefer SYSTEM.CNF.
+    stack = b"807FFF00" if struct.unpack_from("<I", exe_bytes, 0x30)[0] == 0x807fff00 else b"801FFF00"
     files = {"BOOT.EXE": exe_bytes, "ASSETS.BIN": archive.read_bytes(),
-             "SYSTEM.CNF": b"BOOT = cdrom:\\BOOT.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n"}
+             "SYSTEM.CNF": b"BOOT = cdrom:\\BOOT.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = " + stack + b"\r\n"}
     for module in modules:
         name = module.name.upper()
         if not re.fullmatch(r"[A-Z0-9_]{1,8}\.[A-Z0-9_]{1,3}", name) or name in files:

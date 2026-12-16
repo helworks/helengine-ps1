@@ -178,7 +178,7 @@ def parse_exe_header(data: bytes) -> dict[str, int]:
     }
 
 
-def validate_layout(sections, symbols, exe_header):
+def validate_layout(sections, symbols, exe_header, *, dev_8mb=False):
     """Validate allocated sections, linker symbols, and PS-X EXE ranges.
 
     ``sections`` contains dictionaries with ``name``, ``address``, ``size``,
@@ -196,9 +196,10 @@ def validate_layout(sections, symbols, exe_header):
     stack_pointer = symbols["__sp"]
     heap_start = symbols["__heap_start"]
     bss_end = symbols["__bss_end"]
-    if ram_top != RAM_TOP:
-        _fail("__ram_top", f"expected 0x{RAM_TOP:08x}, got 0x{ram_top:08x}")
-    expected_stack_start = RAM_TOP - 64 * 1024
+    expected_top = 0x80800000 if dev_8mb else RAM_TOP
+    if ram_top != expected_top:
+        _fail("__ram_top", f"expected 0x{expected_top:08x}, got 0x{ram_top:08x}")
+    expected_stack_start = expected_top - 64 * 1024
     if stack_start != expected_stack_start:
         _fail("__stack_start", f"expected 0x{expected_stack_start:08x} for the retail 64 KiB reservation")
     if not (stack_start <= stack_pointer < ram_top):
@@ -274,10 +275,10 @@ def validate_layout(sections, symbols, exe_header):
     }
 
 
-def validate_files(elf_path: Path, exe_path: Path) -> dict:
+def validate_files(elf_path: Path, exe_path: Path, *, dev_8mb=False) -> dict:
     elf = Elf32Parser.from_path(elf_path)
     exe_header = parse_exe_header(exe_path.read_bytes())
-    summary = validate_layout(elf.sections, elf.symbols, exe_header)
+    summary = validate_layout(elf.sections, elf.symbols, exe_header, dev_8mb=dev_8mb)
     if elf.header["entry_point"] != exe_header["entry_point"]:
         _fail("ELF entry", "ELF entry point does not match PS-X EXE header")
     summary.update({"elf": str(elf_path), "exe": str(exe_path)})
@@ -288,8 +289,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--elf", type=Path, required=True)
     parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--dev-8mb", action="store_true", help="Require an 8 MiB development map instead of retail")
     args = parser.parse_args()
-    summary = validate_files(args.elf, args.exe)
+    summary = validate_files(args.elf, args.exe, dev_8mb=args.dev_8mb)
     print(json.dumps(summary, sort_keys=True))
     return 0
 

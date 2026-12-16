@@ -65,6 +65,10 @@ struct Ps1RenderStats {
 class Ps1RasterRenderer final {
   public:
     void Initialize();
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    /** Borrows the scene-owned fullscreen backend for copy commands inside each frame DMA chain. */
+    void SetVideoBackend(Ps1HvidBackend* backend) { m_videoBackend = backend; }
+#endif
     /** Fence/free authored overflow before Core updates, loading, or scene retirement. */
     bool ReclaimCompletedPackets(psyqo::GPU& gpu);
     /** Advances parity ownership when a nonblocking module fence deliberately queues no DMA chain. */
@@ -115,6 +119,10 @@ class Ps1RasterRenderer final {
     void WriteAuthoredPose(const Ps1GtePose& pose);
     void WriteAuthoredLighting(const Ps1GteLighting& lighting, psyqo::Color materialColor);
 
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    /** Borrowed backend; installed before authored scene rendering starts. */
+    Ps1HvidBackend* m_videoBackend = nullptr;
+#endif
     Ps1FrameContext* m_authoredContext = nullptr;
     float m_nearDepth = 0.0f;
     float m_farDepth = 0.0f;

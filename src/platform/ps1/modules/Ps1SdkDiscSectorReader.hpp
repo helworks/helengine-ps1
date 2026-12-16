@@ -13,7 +13,7 @@ public:
     explicit Ps1SdkDiscSectorReader(psyqo::CDRomDevice& device) : Device(device),Parser(&device) {}
 
     bool Begin(const void* owner, std::uint32_t sector) override {
-        if (owner == nullptr || !DriveReady || Pending || Owner != nullptr) return false;
+        if (owner == nullptr || !DriveReady || Pending || Owner != nullptr || !Device.isIdle()) return false;
         Owner=owner;Pending=true;Completed=false;Success=false;Lookup=false;
         Device.readSectors(sector,1,Buffer,[this](bool success) {
             Success=success;Pending=false;Completed=true;
@@ -38,7 +38,7 @@ public:
     }
 
     bool BeginFind(const void* owner,const char* path) override {
-        if (owner==nullptr || path==nullptr || Pending || Owner!=nullptr) return false;
+        if (owner==nullptr || path==nullptr || Pending || Owner!=nullptr || !Device.isIdle()) return false;
         unsigned length=0;
         while (path[length]!=0 && length<sizeof(Path)-1) { Path[length]=path[length];++length; }
         if (length==0 || path[length]!=0) return false;

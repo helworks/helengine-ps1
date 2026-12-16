@@ -171,6 +171,7 @@ def main():
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--workspace", default="/workspace", type=pathlib.Path)
     parser.add_argument("--path-map", nargs=2, action="append", default=[], metavar=("HOST", "MOUNT"))
+    parser.add_argument("--hvid", action="store_true", help="Include resident HVID backend references")
     parser.add_argument("--compiler", default="mipsel-none-elf-g++")
     parser.add_argument("--nm", default="mipsel-none-elf-nm")
     parser.add_argument("--jobs", type=int, default=os.environ.get("PS1_BUILD_JOBS", "4"))

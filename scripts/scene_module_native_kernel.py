@@ -162,6 +162,8 @@ def prepare_native_commands(args, generated, repository):
     common = ['make', '--no-print-directory', '-f', 'kernel-query.mk',
               'BUILD=Release', 'CORE_BOOT=1', 'AUTHORED=1', 'SCENE_MODULES=1',
               'NATIVE_OBJECT_ROOT=' + str(objects / 'make-plan')]
+    if getattr(args, "hvid", False):
+        common.append("HVID=1")
     selected = run([*common, '-s', 'he_ps1_native_sources'], work, log).splitlines()
     pairs = sorted(set(line.strip() for line in selected if line.strip()))
     if not pairs:

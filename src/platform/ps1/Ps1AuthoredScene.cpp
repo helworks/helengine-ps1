@@ -42,6 +42,9 @@
 #if defined(PS1_SCENE_MODULES)
 #include "ps1_scene_module_metadata.hpp"
 #include "platform/ps1/modules/Ps1SdkDiscSectorReader.hpp"
+#if defined(PS1_HVID)
+#include "platform/ps1/video/Ps1HvidBackend.hpp"
+#endif
 #include "platform/ps1/modules/Ps1ModuleGpuFence.hpp"
 #include "platform/ps1/modules/Ps1ModuleFramePolicy.hpp"
 #include "psyqo/cdrom-device.hh"
@@ -89,6 +92,11 @@ bool EmitBenchmarkLine(void*, const char* line) {
 Ps1AuthoredScene::~Ps1AuthoredScene() {
     if (m_core != nullptr) { m_core->Dispose(); delete m_core; m_core = nullptr; }
     if (m_sceneCatalog != nullptr) { m_sceneCatalog->Dispose(); delete m_sceneCatalog; m_sceneCatalog = nullptr; }
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    m_renderer.SetVideoBackend(nullptr);
+    delete m_videoBackend;
+    m_videoBackend = nullptr;
+#endif
 }
 
 void Ps1AuthoredScene::start(StartReason) {
@@ -114,6 +122,10 @@ void Ps1AuthoredScene::InitializeCore() {
     auto* device = new psyqo::CDRomDevice();
     device->prepare();
     m_discReader = new Ps1SdkDiscSectorReader(*device);
+#if defined(PS1_HVID)
+    m_videoBackend = new Ps1HvidBackend(gpu(), *device, *m_discReader);
+    m_renderer.SetVideoBackend(m_videoBackend);
+#endif
     std::size_t moduleCount = 0;
     const auto* bindings = Ps1GeneratedModules(&moduleCount);
     std::size_t pinCount = 0;
@@ -171,6 +183,9 @@ void Ps1AuthoredScene::InitializeCore() {
     m_core = new ::Core(m_options);
     ramsyscall_printf("PS1_CORE_CONSTRUCTED core=%p\n", m_core);
     m_core->Initialize(m_render3D, m_render2D, m_input, m_platform, m_options);
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    m_core->SetVideoBackend(m_videoBackend);
+#endif
     if (m_core->get_ObjectManager() == nullptr || m_core->get_SceneManager() == nullptr) {
         he_cpp_custom::Fail("Core initialization did not create required managers");
     }
@@ -313,6 +328,15 @@ void Ps1AuthoredScene::frame() {
     auto* cameras = m_core->get_ObjectManager()->get_Cameras();
     const bool waitingForTransitionCamera = boundaryDeferred || WaitForSceneTransitionCamera(
         m_core->get_SceneManager()->get_IsSceneTransitionActive(), cameras == nullptr ? 0 : cameras->get_Count());
+#if defined(PS1_HVID) && defined(PS1_SCENE_MODULES)
+    static int previousCameraCount = -1;
+    const int currentCameraCount = cameras == nullptr ? 0 : cameras->get_Count();
+    if (previousCameraCount != currentCameraCount) {
+        previousCameraCount = currentCameraCount;
+        ramsyscall_printf("PS1_SCENE_CAMERAS count=%d vblank=%u heap=%p\n",
+                          currentCameraCount, vblankFrame, psyqo_heap_end());
+    }
+#endif
     helengine_ps1_frame_diagnostics.TransitionActive = m_core->get_SceneManager()->get_IsSceneTransitionActive() ? 1u : 0u;
     helengine_ps1_frame_diagnostics.CameraCount = cameras == nullptr ? 0u : cameras->get_Count();
     MarkFrameStage(Ps1FrameStage::DrawBefore);

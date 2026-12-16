@@ -232,6 +232,12 @@ public sealed class PlayStation1NativeBuildExecutor : IPlayStation1NativeBuildEx
             "--plan", inputMount + "/" + relativePlan, "--output", "/module-candidates", "--workspace", "/workspace",
             "--path-map", workspace, "/workspace"
         });
+        // The symbol planner must see the same native backend as the resident executable.
+        string hvidRoot = Environment.GetEnvironmentVariable("HELENGINE_PS1_HVID_ROOT");
+        if (!string.IsNullOrWhiteSpace(hvidRoot) && Directory.EnumerateFiles(hvidRoot)
+            .Any(file => string.Equals(Path.GetExtension(file), ".hvid", StringComparison.OrdinalIgnoreCase))) {
+            arguments.Add("--hvid");
+        }
         if (inputMount != "/workspace") arguments.AddRange(new[] { "--path-map", inputRoot, inputMount });
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
         using Process process = Process.Start(info) ?? throw new InvalidOperationException("Could not start the SDK scene-module candidate compiler.");

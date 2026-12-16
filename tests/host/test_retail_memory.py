@@ -32,6 +32,18 @@ def valid_exe_header():
 
 
 class RetailMemoryValidationTests(unittest.TestCase):
+    def test_development_profile_requires_opt_in_and_matching_stack(self):
+        symbols = dict(valid_symbols(), __ram_top=0x80800000, __stack_start=0x807F0000, __sp=0x807FFF00)
+        exe = dict(valid_exe_header(), stack_pointer=0x807FFF00)
+        result = validate_layout([], symbols, exe, dev_8mb=True)
+        self.assertEqual(6 * 1024 * 1024, result["heap_capacity"])
+        with self.assertRaisesRegex(ValueError, "__ram_top"):
+            validate_layout([], symbols, exe)
+        with self.assertRaisesRegex(ValueError, "__ram_top"):
+            validate_layout([], valid_symbols(), valid_exe_header(), dev_8mb=True)
+        with self.assertRaisesRegex(ValueError, "stack"):
+            validate_layout([], symbols, valid_exe_header(), dev_8mb=True)
+
     def test_bss_crosses_stack_reservation(self):
         sections = [{"name": ".bss", "address": 0x801EFFF0, "size": 32, "allocated": True}]
         with self.assertRaisesRegex(ValueError, "bss"):
