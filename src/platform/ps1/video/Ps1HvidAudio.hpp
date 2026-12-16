@@ -12,6 +12,8 @@ namespace helengine::ps1 {
 /// </summary>
 class Ps1HvidAudio {
 public:
+    /// <summary>Total SPU RAM reserved by an open stream, including both guards.</summary>
+    static constexpr unsigned RingBytes = 32768;
     /// <summary>Constructs a closed, allocation-free stream.</summary>
     Ps1HvidAudio() = default;
     /// <summary>Releases the voice and interrupt before the object disappears.</summary>
@@ -53,8 +55,6 @@ public:
 private:
     /// <summary>Sound RAM reserved by the first PS1 HVID profile.</summary>
     static constexpr unsigned RamBase = 0x70000;
-    /// <summary>Power-of-two circular sound RAM allocation.</summary>
-    static constexpr unsigned RingBytes = 32768;
     /// <summary>Guard space keeps DMA writes away from the decoder's prefetched blocks.</summary>
     static constexpr unsigned GuardBytes = 256;
     /// <summary>Maximum published payload, excluding guard and decoder safety space.</summary>
