@@ -1,0 +1,318 @@
+{
+  "qualification": false,
+  "profile": "retail-dec15",
+  "platform": "Windows + Docker + WSL",
+  "toolchain": "ghcr.io/grumpycoders/pcsx-redux-build@sha256:4f99ff0dd972096280cd6faf27c4255cc2bcf932397f8f9276ee22b6b1a67555",
+  "delivery": {
+    "buildProfile": "retail-dec15",
+    "playable": [
+      "helengine_ps1.bin",
+      "helengine_ps1.cue",
+      "helengine_ps1.json",
+      "helengine_ps1.ps-exe",
+      "scene-modules-receipt.json"
+    ],
+    "uniqueSources": 10,
+    "sharedEdits": 9,
+    "repeatedRerunsCompared": 0,
+    "sessions": [
+      {
+        "quick": false,
+        "allSaves": {
+          "recompiled": {
+            "count": 12,
+            "saveToDeliveryMs": {
+              "median": 1266.0,
+              "maximum": 1758
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 9,
+            "saveToDeliveryMs": {
+              "median": 1348,
+              "maximum": 1758
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 9,
+            "saveToDeliveryMs": {
+              "median": 849,
+              "maximum": 1105
+            }
+          },
+          "reuse": {
+            "count": 3,
+            "saveToDeliveryMs": {
+              "median": 74,
+              "maximum": 85
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 9,
+            "saveToDeliveryMs": {
+              "median": 849,
+              "maximum": 1105
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      }
+    ]
+  },
+  "rerun": {
+    "buildProfile": "retail-dec15",
+    "playable": [
+      "helengine_ps1.bin",
+      "helengine_ps1.cue",
+      "helengine_ps1.json",
+      "helengine_ps1.ps-exe",
+      "scene-modules-receipt.json"
+    ],
+    "uniqueSources": 7,
+    "sharedEdits": 3,
+    "repeatedRerunsCompared": 7,
+    "sessions": [
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 3,
+            "saveToDeliveryMs": {
+              "median": 1376,
+              "maximum": 1633
+            },
+            "saveToRerunMs": {
+              "median": 4029,
+              "maximum": 4688
+            }
+          },
+          "reuse": {
+            "count": 1,
+            "saveToDeliveryMs": {
+              "median": 74,
+              "maximum": 74
+            },
+            "saveToRerunMs": {
+              "median": 2398,
+              "maximum": 2398
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 3,
+            "saveToDeliveryMs": {
+              "median": 1376,
+              "maximum": 1633
+            },
+            "saveToRerunMs": {
+              "median": 4029,
+              "maximum": 4688
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "quick": true,
+        "allSaves": {
+          "recompiled": {
+            "count": 6,
+            "saveToDeliveryMs": {
+              "median": 925.0,
+              "maximum": 977
+            },
+            "saveToRerunMs": {
+              "median": 3114.0,
+              "maximum": 3215
+            }
+          },
+          "reuse": {
+            "count": 2,
+            "saveToDeliveryMs": {
+              "median": 72.5,
+              "maximum": 76
+            },
+            "saveToRerunMs": {
+              "median": 2363.0,
+              "maximum": 2380
+            }
+          }
+        },
+        "sharedEdits": {
+          "recompiled": {
+            "count": 3,
+            "saveToDeliveryMs": {
+              "median": 933,
+              "maximum": 977
+            },
+            "saveToRerunMs": {
+              "median": 3121,
+              "maximum": 3215
+            }
+          },
+          "reuse": {
+            "count": 0
+          }
+        }
+      }
+    ]
+  },
+  "startupToFirstVerifiedMs": [
+    6690,
+    7092
+  ],
+  "startupToFirstF900Ms": [
+    15208,
+    8826
+  ],
+  "rerunSamples": [
+    {
+      "step": 1,
+      "saveToDeliveryMs": 977,
+      "saveToRerunMs": 3215,
+      "result": 123,
+      "rerunMs": 2237.59,
+      "stepMs": 1243.07,
+      "rawSha256": "68466d382fd3cea590de286158905304e68dbc252a402e338b7a78e4b0199927",
+      "ram": "32dd64847eb440e743343c05a3281ef310611889adda5ed2a63b8d1c38042fb4",
+      "registers": "f3dd809708ba871942f36a30e915567bff010ee7df8c11460333353917aeacf4",
+      "image": {
+        "height": 240,
+        "rgb": "6defec96a8d91c44725b8832b7813d3572fda075024b3a5c380ed6c962ba4ba5",
+        "width": 350
+      }
+    },
+    {
+      "step": 2,
+      "saveToDeliveryMs": 747,
+      "saveToRerunMs": 2985,
+      "result": 228,
+      "rerunMs": 2237.8,
+      "stepMs": 1425.59,
+      "rawSha256": "99027dc4f72a7bd3a038c42d73b1f84d47ac6f304d6d3fa5a06c17dcdaf94c28",
+      "ram": "ac4030524255503e9fe8f03f6cd82d17333c233c893816bd56592514874c6049",
+      "registers": "184a458c683ccb06e2af9ea42abf1dada414806d4b8b16b296a80009b52b63f5",
+      "image": {
+        "height": 240,
+        "rgb": "35e41411a3dfe536ebc5ce596244289581b1b4d35101e3fd4955398b7fa7c8a5",
+        "width": 350
+      }
+    },
+    {
+      "step": 3,
+      "saveToDeliveryMs": 933,
+      "saveToRerunMs": 3121,
+      "result": 223,
+      "rerunMs": 2186.63,
+      "stepMs": 1344.96,
+      "rawSha256": "b03c7550d771606630c3572bddfb881cd9d5d0eef0835573882df329e0c0c766",
+      "ram": "7c87d42430c15e2cb9f1aaafbbe53fb59c254ff12ec85a5f298e88b6c10b42dd",
+      "registers": "f75461d02db5ad381269bf53622f63d5ce528809488cc5720f5654643e7646d6",
+      "image": {
+        "height": 240,
+        "rgb": "b0523600508aa376a934618b1a4ed0297e97547555464e99fa9b7e806ef0925f",
+        "width": 350
+      }
+    },
+    {
+      "step": 4,
+      "saveToDeliveryMs": 76,
+      "saveToRerunMs": 2380,
+      "result": 112,
+      "rerunMs": 2303.23,
+      "stepMs": 1423.47,
+      "rawSha256": "ceae17eb0725e2039004caa91cbcec514bc0ee6e8092d57b9c35b30c030a637c",
+      "ram": "8e83a52c0619e96ec4037d9cf981ddb2c1f58456091d59d33531f1cb9eea24a8",
+      "registers": "57038fa7605225d58d163d2348183db7fb8b9b7d0dc404e5095c6fdcc13e276c",
+      "image": {
+        "height": 240,
+        "rgb": "768a92513652625a4b36ba74c4a50cd1da9c4573eba4f953592fb986544d6dde",
+        "width": 350
+      }
+    },
+    {
+      "step": 5,
+      "saveToDeliveryMs": 948,
+      "saveToRerunMs": 3108,
+      "result": 124,
+      "rerunMs": 2158.88,
+      "stepMs": 1340.14,
+      "rawSha256": "f8c8b91b63045c756218a87f7e2f3c8d360c1d9ba6c4b709e8782ade93c4b946",
+      "ram": "2f6f8f76a0fcf288b1cbe292d38673b45f3de328aaed52ba9d0e17c42c2d3fa0",
+      "registers": "b7d361c7930f8e4f211cdd1d52552ec960c0687ecf7100aff308c54d550dc305",
+      "image": {
+        "height": 240,
+        "rgb": "8154e4ab3215d1c715d5b15b97b1c08315234d87e26bac66afce2f98aefe2f38",
+        "width": 350
+      }
+    },
+    {
+      "step": 6,
+      "saveToDeliveryMs": 643,
+      "saveToRerunMs": 2972,
+      "result": 337,
+      "rerunMs": 2328.63,
+      "stepMs": 1434.74,
+      "rawSha256": "3b97c34696df0c9a6afcf34acfc111ee13357ea5216fde4ce2ce9bb0e9dababa",
+      "ram": "46154161a9d34d7de3f3c3458527e4acf530a1b8c6b56d3cc8d833151eae2a4c",
+      "registers": "ff10a32be984bfa79bb5ce2565f5dff99f799b24eaed828163b46bb84079f7bb",
+      "image": {
+        "height": 240,
+        "rgb": "ae7844c6fa23a13a4cddea3b8a7fdc49a082af782e960cf23bc19db3b1a73830",
+        "width": 350
+      }
+    },
+    {
+      "step": 7,
+      "saveToDeliveryMs": 917,
+      "saveToRerunMs": 3120,
+      "result": 334,
+      "rerunMs": 2201.61,
+      "stepMs": 1340.06,
+      "rawSha256": "b0547a1853f575502b5e87dccc7d19023d8823c92c66b4c24082b65c18a88cb9",
+      "ram": "c75560f57f43ab02cdb2c407a8845a94417a484226c0950374c1c13b1e72c047",
+      "registers": "f77e0b4d6d1a4872f9f02e45c5525178354d1b7899ffb5dbde93577311490988",
+      "image": {
+        "height": 240,
+        "rgb": "2a28514c79c885c825cd2aedf0a895082445500d60bf918e65dea5a9c3943b11",
+        "width": 350
+      }
+    },
+    {
+      "step": 8,
+      "saveToDeliveryMs": 69,
+      "saveToRerunMs": 2346,
+      "result": 112,
+      "rerunMs": 2277.16,
+      "stepMs": 1239.43,
+      "rawSha256": "ceae17eb0725e2039004caa91cbcec514bc0ee6e8092d57b9c35b30c030a637c",
+      "ram": "8e83a52c0619e96ec4037d9cf981ddb2c1f58456091d59d33531f1cb9eea24a8",
+      "registers": "57038fa7605225d58d163d2348183db7fb8b9b7d0dc404e5095c6fdcc13e276c",
+      "image": {
+        "height": 240,
+        "rgb": "768a92513652625a4b36ba74c4a50cd1da9c4573eba4f953592fb986544d6dde",
+        "width": 350
+      }
+    }
+  ]
+}

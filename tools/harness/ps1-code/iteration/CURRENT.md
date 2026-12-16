@@ -1,5 +1,7 @@
 # PS1 Code · perfil retail-dec15
 
+Para editar e repetir a cena neste PC, use o [modo rápido local](LOCAL.md). Em 16/12, a mediana das nove alterações inéditas até o disco pronto foi de 849 ms. A medição inclui a criação da faixa MODE2/2352 para o Mednafen.
+
 A CLI gerou dois discos da cena `harness-code` com o PS1 de 2 MiB, sem vídeo externo e sem overlays. A [sessão de gameplay](gameplay_session.py) reproduziu os **sete hashes** de cada variante. A conferência de B incluiu também os quatro arquivos C++ gerados a partir das fontes C#.
 
 A mediana de oito salvamentos até a entrega foi **1,945 s**, incluindo a detecção da alteração. O tempo de inicialização de cada sessão e a primeira compilação A ficam fora dessa mediana. Os [registros](current-results.json) são medições locais de 15 de dezembro de 2026 no Windows com Docker Linux. A referência histórica tinha outro executável e outra contagem de objetos.

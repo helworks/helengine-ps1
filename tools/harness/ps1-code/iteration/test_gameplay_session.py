@@ -5,9 +5,32 @@ import tempfile
 import unittest
 
 from gameplay_session import NAMES, UNITS, MEDIA, compatible, digest, verify_media, watch, with_gain
+from gameplay_session import PLAYABLE, PreviewCache
 
 
 class SessionTests(unittest.TestCase):
+    def test_cached_preview_is_immutable_bounded_and_never_claims_a_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in PLAYABLE:
+                (folder/name).write_bytes(b'one')
+            msg = dict(step=0, generated={}, media={n:digest(b'one') for n in PLAYABLE})
+            cache = PreviewCache(budget=3*len(PLAYABLE))
+            cache.remember(('a','b'), folder, msg)
+            image = folder/PLAYABLE[0]
+            image.write_bytes(b'bad')
+            with self.assertRaisesRegex(ValueError, 'changed preview'):
+                cache.remember(('a','c'), folder, msg)
+            self.assertIsNone(cache.restore(('a','c'), folder, 2))
+            restored, info = cache.restore(('a','b'), folder, 2)
+            self.assertEqual((restored/image.name).read_bytes(), b'one')
+            self.assertEqual((info['reusedFromStep'],info['recompiled'],info['nativeMs']), (0,[],0))
+            cache.remember(('a','d'), restored, msg)
+            self.assertIsNone(cache.restore(('a','b'), folder, 3))
+            tiny = PreviewCache(budget=1)
+            tiny.remember(('a','b'),restored,msg)
+            self.assertIsNone(tiny.restore(('a','b'),folder,4))
+
     def setUp(self):
         self.initial = {n: b'#include "x.hpp"\n' for n in UNITS}
         self.header = 'HarnessSceneComponent.hpp'

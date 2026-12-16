@@ -26,6 +26,14 @@ O cliente compila o pequeno helper .NET 9 uma vez na entrada do contexto, com Nu
 
 Para uso direto, gravar os dois fontes na pasta sources e chamar `worker.convert(output)`. O retorno traz conversionMs, workerMs e report. O diretório pertence ao chamador e contém os mesmos produtos e relatório da conversão. O cliente encerra o processo e limpa apenas a pasta privada do helper ao sair do contexto.
 
+## Edições de gameplay com runtime já compilado
+
+Com `HotConverter(..., gameplay_only=True)`, a primeira emissão bem-sucedida usa todos os templates publicados. Depois disso, o processo privado configura `CS2_RUNTIME_ROOT` com cópias de `system/console.cpp` e `runtime/native_string.hpp`, os dois arquivos exigidos pelo resolvedor publicado. Isso reduz a cópia de arquivos em cada nova edição. A sessão continua executando o conversor e os diagnósticos para os dois fontes completos.
+
+**As saídas seguintes são parciais.** Use somente os quatro arquivos C++ do Harness e o relatório para conferir o contrato com o runtime residente. A sessão de gameplay deve rejeitar mudanças incompatíveis na interface, nos recursos ou nos requisitos do runtime. Para compilar o runtime ou consumir a árvore completa, mantenha o padrão `gameplay_only=False`.
+
+Para verificar o perfil de varejo, rode `python -B probe.py --retail-dec15 --gameplay-only --compare-cli --paired-edits` com a lease configurada. A sonda usa também as referências A/B históricas. A medição pareada alterna a ordem dos dois processos no mesmo projeto isolado, muda o incremento de Tick a cada pedido e compara os quatro arquivos e oito campos do relatório. A mediana cobre as últimas 20 de 24 edições e inclui escrita dos dois fontes e leitura do relatório.
+
 ## Como ocorre o reaproveitamento
 
 O processo abre uma única vez o Harness.csproj em MSBuildWorkspace. Para cada pedido, lê HarnessSceneComponent.cs e HarnessState.cs, substitui os documentos alterados via Roslyn e cria um novo CPPCodeConverter com as opções do parser publicado. A partir do projeto aberto executa OnProjectOpened, o pipeline original e WriteOutput. Cada emissão ganha novas regras e contexto. Nenhum código gerado é editado. A validação rejeita erros Roslyn, relatórios com erro ou contagem diferente de dois tipos. O projeto só é substituído em memória após emissão bem-sucedida.

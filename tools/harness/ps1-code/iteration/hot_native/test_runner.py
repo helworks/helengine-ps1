@@ -52,6 +52,17 @@ class Dispatch(unittest.TestCase):
         self.assertNotIn('pack-scene-module-disc', self.log.getvalue())
         self.r.modules['pack-scene-module-disc'].main.assert_not_called()
 
+    def test_quick_only_changes_flags_for_generated_units_and_resident_link(self):
+        self.r.quick = True
+        self.r.batch.return_value = ["Makefile:233: update target 'HarnessState.o' due to: HarnessState.cpp"]
+        self.cycle()
+        argv = self.r.batch.call_args.args[0][0]
+        self.assertEqual(argv[:4], ['make','all','-r','--trace'])
+        self.assertIn('generated-core/%.o: private CXXFLAGS += -g0 -pipe',argv[4])
+        self.assertIn('helengine_ps1.elf: private LDFLAGS += -Wl,--strip-debug',argv[5])
+        self.assertEqual(self.r.reasons,self.r.batch.return_value)
+        self.r.modules['check-retail-memory'].main.assert_called_once()
+
     def test_missing_link_or_extra_stage(self):
         self.r.driver = SimpleNamespace(main=lambda: None)
         with patch.object(runner, 'PLAN', SimpleNamespace(read_text=lambda **kw: '{"modules":[],"slots":[]}')):

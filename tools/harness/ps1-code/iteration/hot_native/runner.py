@@ -36,6 +36,7 @@ def invoke(module, argv):
 
 class Runner:
     """Preserve make, nm, memory checks and packaging. Avoid five Python startups per edit."""
+    quick = False
     def __init__(self, explicit=True):
         if Path.cwd() != ROOT or not Path('/session.tar').is_file():
             raise RuntimeError('requires the isolated replay container')
@@ -61,7 +62,16 @@ class Runner:
             # Skip only GNU make's built-in implicit rules, never source prerequisites.
             if self.explicit:
                 command.append('-r')
+            if self.quick:
+                # Target-specific variables leave SDK flags and optimization levels alone.
+                command.append('--trace')
+                command.append('--eval=/nativecache/objects/generated-core/%.o: private CXXFLAGS += -g0 -pipe')
+                command.append('--eval=scene-modules/build-out/helengine_ps1.elf: private LDFLAGS += '
+                               '-Wl,--strip-debug,--no-print-map-discarded')
             result = self.batch([command], jobs, log)
+            if self.quick:
+                self.reasons = [line[:500] for line in result[0].splitlines()
+                                if 'Harness' in line and 'target ' in line and '.o' in line]
         elif name in self.modules and command[:3] == ['python3', '-B', str(SCRIPTS / (name + '.py'))]:
             stdout, stderr = io.StringIO(), io.StringIO()
             try:
@@ -86,4 +96,7 @@ class Runner:
                              '--plan', str(PLAN), '--jobs', '4'])
         if tuple(self.times) != STEPS:
             raise RuntimeError('missing replay checks')
-        return dict(self.times, totalMs=round((time.perf_counter()-start)*1000, 3))
+        report = dict(self.times, totalMs=round((time.perf_counter()-start)*1000, 3))
+        if self.quick:
+            report['makeReasons'] = self.reasons
+        return report

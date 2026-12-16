@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -35,7 +36,7 @@ def leased_environment(env):
 
 
 class HotConverter:
-    def __init__(self, project, tool, catalog, env, options=None, timeout=120):
+    def __init__(self, project, tool, catalog, env, options=None, timeout=120, *, gameplay_only=False):
         self.env = leased_environment(env)
         self.lease = sweet_root(self.env)
         self.project = Path(project).resolve(strict=True)
@@ -48,6 +49,7 @@ class HotConverter:
         self.catalog = Path(catalog).resolve(strict=True)
         self.options = list(options)
         self.timeout = timeout
+        self.gameplay_only = gameplay_only
         self.process = None
         self.replies = queue.Queue()
         self.work = None
@@ -65,6 +67,14 @@ class HotConverter:
             if result.returncode:
                 raise RuntimeError(result.stdout.decode(errors='replace')[-2500:])
             self.dll = root/'bin/HotCodegen/debug/HotCodegen.dll'
+            if self.gameplay_only:
+                # Preserve the published runtime resolver's required template pair.
+                # Only the four Harness units and their report are consumed after warmup.
+                self.templates = root/'gameplay-runtime'
+                for name in ('system/console.cpp', 'runtime/native_string.hpp'):
+                    target = self.templates/name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(self.tool.parent/'.net.cpp'/name, target)
             self.log = root/'worker.log'
             return self
         except BaseException:
@@ -83,6 +93,8 @@ class HotConverter:
                 '--feature-catalog', self.catalog, '--platform', 'ps1',
                 '--set', 'include-project-defined-preprocessor-symbols=true',
                 '--language', 'cpp', '--endianness', 'little']
+        if self.gameplay_only:
+            args[3:3] = ['--gameplay-runtime', self.templates]
         for option in self.options:
             args += ['--set', option]
         with self.log.open('wb') as log:
